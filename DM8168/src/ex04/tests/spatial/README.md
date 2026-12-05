@@ -79,9 +79,9 @@ Success requires all of these messages:
 selftest PASS: impulse response keeps natural HRIR order
 selftest PASS: variable-size blocks equal direct convolution
 selftest PASS: 511-sample tail flush is correct
-DSP spatial FFT selftest PASS: ../../assets/hrir/original/L40e045a.wav + ../../assets/hrir/original/R40e045a.wav (max error <= 2 LSB)
+DSP spatial Q15 FIR selftest PASS: ../../assets/hrir/original/L40e045a.wav + ../../assets/hrir/original/R40e045a.wav (max error 0 LSB)
 DSP spatial orbit selftest PASS: variable blocks remain within 3 LSB (max error <= 3 LSB)
-DSP spatial FFT selftest PASS: ../../assets/hrir/original/L60e250a.wav + ../../assets/hrir/original/R60e250a.wav (max error <= 2 LSB)
+DSP spatial Q15 FIR selftest PASS: ../../assets/hrir/original/L60e250a.wav + ../../assets/hrir/original/R60e250a.wav (max error 0 LSB)
 DSP spatial dual selftest PASS: independent L->60e250 and R->40e045 remain within 3 LSB (max error <= 3 LSB)
 DSP spatial orbit selftest PASS: 4-second triangular path turns smoothly
 ```
@@ -89,6 +89,42 @@ DSP spatial orbit selftest PASS: 4-second triangular path turns smoothly
 The impulse test catches a reversed HRIR. The randomized variable-block test
 compares the stateful implementation against independent direct convolution,
 including every block boundary and the final FIR tail.
+
+## Compact presentation evidence
+
+From the repository root on a native Ubuntu development machine:
+
+```sh
+make -s -C tests/spatial CC=gcc PYTHON=python3 test-report \
+  REPORT_DIR=../../docs/evidence/convolution-report-2026-11-02
+```
+
+This builds and runs the current scalar-reference and optimized Q15 FIR C tests, then writes
+`summary.log` (suitable for a terminal screenshot) and `commands.log` (complete
+subprocess output, exit codes and executable/source hashes) in `REPORT_DIR`.
+Without `REPORT_DIR`, the output is `tests/spatial/build-verification/convolution-report`.
+The script can also run already-built native executables directly:
+
+```sh
+python3 tests/spatial/report_convolution.py \
+  --output-dir docs/evidence/convolution-report-2026-11-02
+```
+
+The input is fixed-seed synthetic data: 4097 frames, followed by a 511-frame
+zero-input flush. The Q15 test uses mono input; the production FIR test uses stereo input
+and the production downmix. All 4608 output frames (9216 interleaved samples) are
+compared, including the complete tail. The report separates exact Q15 results
+from production FIR error and states the measured body/tail maxima. It also
+requires the real WAV comparison command to reject both extra and truncated
+frames and to detect corruption at the very last sample. Any failed child
+test, missing metric, inconsistent length or failed negative control makes
+the report fail with a nonzero exit code.
+
+This report covers the two compatibility directions, orbit/dual mixing,
+saturation and orbit turn-around. It does not replace the 710-direction
+`test-catalog` target, board audio tests, real-time timing or listening.
+It deliberately flushes an offline finite sequence; the current host
+file/audio pipelines still keep the original input frame count.
 
 ## Test 2: create an exact MATLAB Q15 reference
 
@@ -163,7 +199,7 @@ This must report an exact zero-LSB match.
 
 ## DSP integration
 
-The verified algorithm provides generic spatial modes plus four compatibility modes:
+The verified algorithm provides generic spatial modes plus three compatibility modes:
 
 - `--algo spatial --elevation E --azimuth A`: exact selection from the generated catalog
 - `--algo dual --a-elevation E --a-azimuth A --b-elevation E --b-azimuth A`:
@@ -171,24 +207,23 @@ The verified algorithm provides generic spatial modes plus four compatibility mo
 
 - `spatial40`: `L40e045a.wav` + `R40e045a.wav`
 - `spatial60`: `L60e250a.wav` + `R60e250a.wav`
-- `orbit`: a four-second triangular crossfade between `spatial40` and its
-  left/right-ear-swapped mirror
 - `dual4060`: independent input left at `60e250` plus independent input right
   at `40e045`, mixed with 0.5 gain per source
 
 `make test` also compiles `dsp/dsp_spatial.c` with GCC and compares its
-2048-point FFT overlap-add processing against the direct Q15 reference above.
-This checks the embedded coefficients, variable block boundaries, overlap
-state, rounding, and saturation. The accepted FFT numerical error is at most
-2 PCM LSB; orbit and dual4060 allow at most 3 PCM LSB after final mixing.
-The direct-Q15 reference tests remain bit exact.
+C674x Q15 FIR processing against the direct scalar reference above.
+This checks embedded coefficients, variable block boundaries, input history,
+rounding and saturation. Single-source checks require 0 LSB error.
+The legacy dual reference rounds each source separately, allowing 3 LSB;
+`fir_external_selftest` independently checks raw mixed convolution with 0 LSB
+error, including full-scale inputs and cancellation. Production mixing rounds
+and saturates once after summing both sources at equal weight.
 
 After rebuilding and deploying the ARM/DSP project, test a WAV file with:
 
 ```sh
 ./run.sh file input.wav dsp_40.wav spatial40
 ./run.sh file input.wav dsp_60.wav spatial60
-./run.sh file input.wav dsp_orbit.wav orbit
 ./run.sh file dual_footsteps.wav dsp_dual.wav dual4060
 ```
 
@@ -197,12 +232,11 @@ Then test the real-time path with headphones:
 ```sh
 ./run.sh audio 10 spatial40
 ./run.sh audio 10 spatial60
-./run.sh audio 10 orbit
 ./run.sh audio 10 dual4060
 ```
 
-Spatial modes require stereo PCM16 at 44100 Hz. `spatial40`, `spatial60`, and
-`orbit` average each input frame to mono. `dual4060` instead preserves both
+Spatial modes require stereo PCM16 at 44100 Hz. `spatial40` and `spatial60`
+average each input frame to mono. `dual4060` instead preserves both
 input channels: left is source A at `60e250`, and right is source B at
 `40e045`. The real-time and file pipelines keep their original frame count and
 therefore do not append the
@@ -235,3 +269,13 @@ acknowledgement, invalid/missing configurations and DSP algorithm dispatch, with
 claiming to validate TI ABI, shared-memory hardware or real-time performance.
 The host tests cover new/legacy CLI parsing, wrapper preflight, propagation of
 both direction codes and existing cooperative shutdown.
+
+## Final-demo RPE migration
+
+The statements above about host files keeping N frames describe the retained
+SysLink comparison build. The new `EX04_USE_RPE` finite-file pipeline appends
+511 frames for spatial modes (N + 511); basic modes remain N frames.
+See [task-one implementation and acceptance](../../docs/new/任务一_RPE离线渲染实施与验收.md)
+and `python3 tests/rpe/test_rpe.py`. The RPE build loads HRIR WAVs on ARM and
+omits embedded DSP coefficients. Native mocked transport tests do not establish
+TI ABI, cross-build, cache, or target-board acceptance.

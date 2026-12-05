@@ -1,7 +1,7 @@
-# 房间模式补充协议（房间语义沿用，当前握手为 RPE v3）
+# 房间模式补充协议（当前握手为 RPE v5）
 
-2026-12-03：完整配置升级为 4200 字节，加入模式 14 单声源运动，停用模式 8。
-包长、运动控制和新增资源见 [MOTION_PROTOCOL.md](MOTION_PROTOCOL.md)，ARM/DSP 必须配套发布。
+2026-12-05：当前完整配置为 4204 字节、版本 5，包含模式 14 单声源运动；模式 8 已停用。
+房间模式语义沿用；运动控制和节点库布局见 [MOTION_PROTOCOL.md](MOTION_PROTOCOL.md)，ARM/DSP 必须配套发布。
 
 基础套接字、会话、请求编号、波形和故障处理沿用 [PROTOCOL.md](PROTOCOL.md)。
 本文定义模式 12/13；基础文档中“配置必定重置”和“停止不补尾音”仅适用于普通模式。
@@ -50,7 +50,7 @@ processed/played 保持采集块计数；playback_frames 包含额外的 2205 �
 
 ## DSP 配置与处理结果
 
-RpeSpatialConfig 为 4156 字节，version=2；增加 roomPreset、distanceA、distanceB 三个 uint32。
+当前 RpeSpatialConfig 为 4204 字节，version=5；包含 roomPreset、distanceA、distanceB 及运动配置。
 字段长度、FNV-1a 校验、方向和距离全部验证后才更新状态。ARM/DSP 必须配套发布，旧固件握手失败。
 
 同模式、同方向且 HRIR 相同的房间配置保留 FIR、低通及房间历史。
@@ -58,6 +58,6 @@ RpeSpatialConfig 为 4156 字节，version=2；增加 roomPreset、distanceA、d
 改变方向或声源数量沿用 HRIR 重载和 ARM 256 帧过渡；音频不连续时重置全部相关历史。
 仅调房间或距离复用 ARM 已加载的 HRIR，不读取文件。
 
-每块仍只有一次 RPE process。PCM 长度通过 out.bufSize 返回；v2 的 ISPHDEC1_OutArgs.dataSize 用作遥测：
+每块仍只有一次 RPE process。PCM 长度通过 out.bufSize 返回；沿用房间扩展的 ISPHDEC1_OutArgs.dataSize 遥测：
 bit15 表示过渡，bit0..14 为本块削波样本数（最多 2048）。ARM 按 uint16 解释，旧模式返回 0。
 该字段在真实 TI RPE 传输中的表现仍须随 ARM/DSP 配套构建和板端运行验证。
