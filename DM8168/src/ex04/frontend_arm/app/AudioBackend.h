@@ -3,21 +3,17 @@
 #include "PipelineRunner.h"
 #include <QVector>
 #include <QMetaType>
-#if QT_VERSION >= 0x040700
-#include <QElapsedTimer>
-#else
-#include <QTime>
-#endif
-
 // Transport-neutral interleaved PCM16. Frame indices are per stream and per run.
 struct PcmChunk
 {
-    PcmChunk() : sessionId(0), stream(0), firstFrame(0), sampleRate(44100), channels(2) {}
+    PcmChunk() : sessionId(0), stream(0), firstFrame(0), sampleRate(44100), channels(2), frameStep(1), frameCount(0) {}
     quint64 sessionId;
     int stream; // 0: input, 1: output
     qint64 firstFrame;
     int sampleRate;
     int channels;
+    int frameStep; // Original frame spacing; engine display taps use 16.
+    int frameCount; // Covered original frames, 0 means samples.size()/2.
     QVector<qint16> samples;
 };
 Q_DECLARE_METATYPE(PcmChunk)
@@ -37,35 +33,6 @@ signals:
     void log(const QString &text);
     void finished(bool success, const QString &summary);
     void waveformReady(const PcmChunk &chunk);
-    void positionChanged(double seconds);
-};
-
-class DemoBackend : public AudioBackend
-{
-    Q_OBJECT
-public:
-    explicit DemoBackend(QObject *parent = 0);
-    void setFilePreview(bool loaded, double duration);
-    bool start(const QString &directory, const RunRequest &request, quint64 session);
-    bool isBusy() const { return timer_.isActive(); }
-    static PcmChunk makeChunk(quint64 session, int stream, qint64 firstFrame, int frames);
-public slots:
-    void stop();
-private slots:
-    void tick();
-private:
-    QTimer timer_;
-#if QT_VERSION >= 0x040700
-    QElapsedTimer elapsed_;
-#else
-    QTime elapsed_;
-#endif
-    RunRequest request_;
-    quint64 session_;
-    qint64 nextFrame_;
-    bool fileLoaded_;
-    double fileDuration_;
-    double duration_;
 };
 
 class BoardBackend : public AudioBackend
@@ -76,10 +43,23 @@ public:
     bool start(const QString &directory, const RunRequest &request, quint64 session);
     bool isBusy() const { return runner_.isBusy(); }
     bool isBlocked() const { return runner_.isBlocked(); }
+    bool canConfigure() const;
+    bool configure(const RunRequest &request);
+    bool play(const QString &directory, const QString &path);
 public slots:
     void stop();
+signals:
+    void controlChanged();
+    void configurationApplied(const QString &configuration);
+    void configurationRejected(const QString &reason);
+    void motionStatus(const QString &status);
+private slots:
+    void completed(bool success, const QString &summary);
+    void controlFailed();
 private:
     PipelineRunner runner_;
-    quint64 sessionId_; // Stamp future PCM transport packets with this run ID.
+    class EngineClient *client_;
+    quint64 sessionId_;
+    bool realtime_;
 };
 #endif

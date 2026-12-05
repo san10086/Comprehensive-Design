@@ -321,6 +321,15 @@ static int run_selftest(const char *left_path, const char *right_path)
     }
     printf("selftest PASS: variable-size blocks equal direct convolution\n");
     printf("selftest PASS: 511-sample tail flush is correct\n");
+    printf("CONV_Q15 input_frames=%zu output_frames=%zu "
+            "compared_samples=%zu tail_frames=%u max_error_lsb=0 "
+            "blocks=",
+            input_frames, offset + SPATIAL_HISTORY_LENGTH,
+            output_frames * 2u, (unsigned int)SPATIAL_HISTORY_LENGTH);
+    for (i = 0u; i < sizeof(chunks) / sizeof(chunks[0]); i++) {
+        printf("%s%zu", i == 0u ? "" : ",", chunks[i]);
+    }
+    printf("\n");
     status = 0;
 
 leave:

@@ -34,3 +34,6 @@ ARM_LINUX_INC          ?= $(ARM_SYSROOT)/usr/src/$(ARM_LINUX_SRC)/include
 	@echo "CGT_C674_ELF_INSTALL_DIR = $(CGT_C674_ELF_INSTALL_DIR)"
 	@echo "XDC_INSTALL_DIR          = $(XDC_INSTALL_DIR)"
 	@echo "ARM_SYSROOT              = $(ARM_SYSROOT)"
+
+# Final offline RPE build uses an isolated SDK copy.
+RPE_INSTALL_DIR         ?= $(DEPOT)/component-sources/rpe_1_00_00_12

@@ -3,404 +3,259 @@
 #include <limits.h>
 #include <string.h>
 
+#ifndef EX04_EXTERNAL_HRIR
 #include "dsp_spatial_coefficients.inc"
-#include "dsp_spatial_fft_twiddles.inc"
-
-#if (DSP_SPATIAL_FFT_SIZE & (DSP_SPATIAL_FFT_SIZE - 1)) != 0
-#error DSP_SPATIAL_FFT_SIZE must be a power of two
 #endif
 
-#if DSP_SPATIAL_FFT_SIZE < \
-        (DSP_SPATIAL_MAX_BLOCK_FRAMES + DSP_SPATIAL_HRIR_LENGTH - 1)
-#error DSP_SPATIAL_FFT_SIZE is too short for linear convolution
+/* TI CGT builds the board-tested C674x MPY2 kernel. The host compiler path
+ * is for numerical regression only, not evidence of target performance. */
+#ifdef __TI_COMPILER_VERSION__
+#include <c6x.h>
+typedef __int40_t SpatialWide;
+#else
+typedef int64_t SpatialWide;
 #endif
 
-static int16_t spatial_downmix(const int16_t *stereoPcm, int frame)
+static int16_t spatial_quantize(int64_t value, unsigned shift)
 {
-    int32_t sum = (int32_t)stereoPcm[2 * frame] +
-            (int32_t)stereoPcm[(2 * frame) + 1];
-
-    return (int16_t)(sum / 2);
+    int64_t half = (int64_t)1 << (shift - 1u);
+    int64_t rounded = value >= 0 ? (value + half) >> shift :
+            -(((-value) + half) >> shift);
+    return (int16_t)(rounded > INT16_MAX ? INT16_MAX :
+            rounded < INT16_MIN ? INT16_MIN : rounded);
 }
 
-static int16_t spatial_float_to_pcm16(float sample)
+static void spatial_prepare_fir(DspSpatialFir *fir,
+        const int16_t *left, const int16_t *right)
 {
-    float scaled = sample * 32768.0f;
-
-    if (scaled >= (float)INT16_MAX) {
-        return INT16_MAX;
-    }
-    if (scaled <= (float)INT16_MIN) {
-        return INT16_MIN;
-    }
-    if (scaled >= 0.0f) {
-        scaled += 0.5f;
-    }
-    else {
-        scaled -= 0.5f;
-    }
-    return (int16_t)scaled;
-}
-
-static int16_t spatial_pcm_float_to_pcm16(float sample)
-{
-    if (sample >= (float)INT16_MAX) {
-        return INT16_MAX;
-    }
-    if (sample <= (float)INT16_MIN) {
-        return INT16_MIN;
-    }
-    if (sample >= 0.0f) {
-        sample += 0.5f;
-    }
-    else {
-        sample -= 0.5f;
-    }
-    return (int16_t)sample;
-}
-
-/* In-place radix-2 complex FFT. Complex values are interleaved real/imag. */
-static void spatial_fft(float *data, int inverse)
-{
-    unsigned int i;
-    unsigned int j;
-    unsigned int bit;
-    unsigned int length;
-
-    for (i = 1u, j = 0u; i < DSP_SPATIAL_FFT_SIZE; i++) {
-        float tempReal;
-        float tempImag;
-
-        bit = DSP_SPATIAL_FFT_SIZE >> 1;
-        while ((j & bit) != 0u) {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-
-        if (i < j) {
-            tempReal = data[2u * i];
-            tempImag = data[(2u * i) + 1u];
-            data[2u * i] = data[2u * j];
-            data[(2u * i) + 1u] = data[(2u * j) + 1u];
-            data[2u * j] = tempReal;
-            data[(2u * j) + 1u] = tempImag;
-        }
-    }
-
-    for (length = 2u; length <= DSP_SPATIAL_FFT_SIZE; length <<= 1) {
-        unsigned int halfLength = length >> 1;
-        unsigned int twiddleStep = DSP_SPATIAL_FFT_SIZE / length;
-        unsigned int base;
-
-        for (base = 0u; base < DSP_SPATIAL_FFT_SIZE; base += length) {
-            unsigned int offset;
-
-            for (offset = 0u; offset < halfLength; offset++) {
-                unsigned int even = base + offset;
-                unsigned int odd = even + halfLength;
-                unsigned int twiddle = offset * twiddleStep;
-                float wr = kSpatialFftTwiddle[2u * twiddle];
-                float wi = kSpatialFftTwiddle[(2u * twiddle) + 1u];
-                float oddReal;
-                float oddImag;
-                float productReal;
-                float productImag;
-                float evenReal;
-                float evenImag;
-
-                if (inverse != 0) {
-                    wi = -wi;
-                }
-
-                oddReal = data[2u * odd];
-                oddImag = data[(2u * odd) + 1u];
-                productReal = (oddReal * wr) - (oddImag * wi);
-                productImag = (oddReal * wi) + (oddImag * wr);
-                evenReal = data[2u * even];
-                evenImag = data[(2u * even) + 1u];
-
-                data[2u * even] = evenReal + productReal;
-                data[(2u * even) + 1u] = evenImag + productImag;
-                data[2u * odd] = evenReal - productReal;
-                data[(2u * odd) + 1u] = evenImag - productImag;
-            }
-        }
-    }
-
-    if (inverse != 0) {
-        const float scale = 1.0f / (float)DSP_SPATIAL_FFT_SIZE;
-
-        for (i = 0u; i < DSP_SPATIAL_FFT_FLOATS; i++) {
-            data[i] *= scale;
-        }
+    int k;
+    memset(fir->samples, 0, sizeof(fir->samples));
+    for (k = 0; k < DSP_SPATIAL_HRIR_LENGTH; ++k) {
+        fir->reversed[0][k] = left[DSP_SPATIAL_HRIR_LENGTH - 1 - k];
+        fir->reversed[1][k] = right[DSP_SPATIAL_HRIR_LENGTH - 1 - k];
     }
 }
 
-static void spatial_prepare_hrir_spectrum(float *spectrum,
-        const int16_t *hrir)
+/* Four independent 40-bit lanes per ear, 128 products/lane, bounded by 2^37.
+ * Combining in 64 bits covers a 512-tap sum of +2^39 and two sources of +2^40.
+ * x may be halfword aligned; only coefficient loads require word alignment. */
+static inline void spatial_dot_pair(const int16_t *restrict x,
+        const int16_t *restrict hl, const int16_t *restrict hr,
+        int64_t *left, int64_t *right)
 {
-    int i;
-
-    memset(spectrum, 0, DSP_SPATIAL_FFT_FLOATS * sizeof(spectrum[0]));
-    for (i = 0; i < DSP_SPATIAL_HRIR_LENGTH; i++) {
-        spectrum[2 * i] = (float)hrir[i] / 32768.0f;
+    SpatialWide l0=0, l1=0, l2=0, l3=0, r0=0, r1=0, r2=0, r3=0;
+    int k;
+#ifdef __TI_COMPILER_VERSION__
+    _nassert(((uintptr_t)hl & 3u) == 0u);
+    _nassert(((uintptr_t)hr & 3u) == 0u);
+#pragma MUST_ITERATE(128, 128, 128)
+#endif
+    for (k = 0; k < DSP_SPATIAL_HRIR_LENGTH; k += 4) {
+#ifdef __TI_COMPILER_VERSION__
+        int x0 = (int)_mem4_const(x+k);
+        int x1 = (int)_mem4_const(x+k+2);
+        long long a = _mpy2ll(x0, (int)_amem4_const(hl+k));
+        long long b = _mpy2ll(x1, (int)_amem4_const(hl+k+2));
+        long long c = _mpy2ll(x0, (int)_amem4_const(hr+k));
+        long long d = _mpy2ll(x1, (int)_amem4_const(hr+k+2));
+        l0 += (int)_loll(a); l1 += (int)_hill(a);
+        l2 += (int)_loll(b); l3 += (int)_hill(b);
+        r0 += (int)_loll(c); r1 += (int)_hill(c);
+        r2 += (int)_loll(d); r3 += (int)_hill(d);
+#else
+        l0 += (int32_t)x[k]*hl[k]; l1 += (int32_t)x[k+1]*hl[k+1];
+        l2 += (int32_t)x[k+2]*hl[k+2]; l3 += (int32_t)x[k+3]*hl[k+3];
+        r0 += (int32_t)x[k]*hr[k]; r1 += (int32_t)x[k+1]*hr[k+1];
+        r2 += (int32_t)x[k+2]*hr[k+2]; r3 += (int32_t)x[k+3]*hr[k+3];
+#endif
     }
-    spatial_fft(spectrum, 0);
+    *left = (int64_t)l0+l1+l2+l3;
+    *right = (int64_t)r0+r1+r2+r3;
 }
 
+static void spatial_keep_history(DspSpatialFir *fir, int frames)
+{
+    memmove(fir->samples, fir->samples + frames,
+            DSP_SPATIAL_HRIR_LENGTH * sizeof(fir->samples[0]));
+}
+
+#ifndef EX04_EXTERNAL_HRIR
 static int spatial_prepare_direction(DspSpatialState *state, int direction)
 {
     int index = hrir_direction_index(direction);
-    if (index < 0) {
-        return -1;
-    }
-
-    spatial_prepare_hrir_spectrum(state->leftHrirSpectrum, kHrirCoefficients[index][0]);
-    spatial_prepare_hrir_spectrum(state->rightHrirSpectrum, kHrirCoefficients[index][1]);
-    memset(state->leftOverlap, 0, sizeof(state->leftOverlap));
-    memset(state->rightOverlap, 0, sizeof(state->rightOverlap));
+    if (index < 0) return -1;
+    spatial_prepare_fir(&state->sourceA,
+            kHrirCoefficients[index][0], kHrirCoefficients[index][1]);
     state->preparedDirection = direction;
     state->preparedDual = 0;
     return 0;
 }
 
-static int spatial_prepare_dual(DspSpatialState *state, int directionA,
-        int directionB)
+static int spatial_prepare_dual(DspSpatialState *state, int a, int b)
 {
-    int indexA = hrir_direction_index(directionA);
-    int indexB = hrir_direction_index(directionB);
-    if ((indexA < 0) || (indexB < 0)) {
-        return -1;
-    }
-    spatial_prepare_hrir_spectrum(state->leftHrirSpectrum,
-            kHrirCoefficients[indexA][0]);
-    spatial_prepare_hrir_spectrum(state->rightHrirSpectrum,
-            kHrirCoefficients[indexA][1]);
-    spatial_prepare_hrir_spectrum(state->secondLeftHrirSpectrum,
-            kHrirCoefficients[indexB][0]);
-    spatial_prepare_hrir_spectrum(state->secondRightHrirSpectrum,
-            kHrirCoefficients[indexB][1]);
-    memset(state->leftOverlap, 0, sizeof(state->leftOverlap));
-    memset(state->rightOverlap, 0, sizeof(state->rightOverlap));
-    memset(state->secondLeftOverlap, 0,
-            sizeof(state->secondLeftOverlap));
-    memset(state->secondRightOverlap, 0,
-            sizeof(state->secondRightOverlap));
-    state->preparedDirection = directionA;
-    state->preparedSecondDirection = directionB;
+    int ia = hrir_direction_index(a);
+    int ib = hrir_direction_index(b);
+    if (ia < 0 || ib < 0) return -1;
+    spatial_prepare_fir(&state->sourceA,
+            kHrirCoefficients[ia][0], kHrirCoefficients[ia][1]);
+    spatial_prepare_fir(&state->sourceB,
+            kHrirCoefficients[ib][0], kHrirCoefficients[ib][1]);
+    state->preparedDirection = a;
+    state->preparedSecondDirection = b;
     state->preparedDual = 1;
     return 0;
 }
-
-static void spatial_convolve_ear(DspSpatialState *state,
-        const float *hrirSpectrum, float *overlap,
-        float *output, int frameCount, int channel, int accumulate)
+#else
+static int spatial_prepare_direction(DspSpatialState *state, int direction)
 {
-    int i;
-
-    for (i = 0; i < DSP_SPATIAL_FFT_SIZE; i++) {
-        float inputReal = state->inputSpectrum[2 * i];
-        float inputImag = state->inputSpectrum[(2 * i) + 1];
-        float hrirReal = hrirSpectrum[2 * i];
-        float hrirImag = hrirSpectrum[(2 * i) + 1];
-
-        state->work[2 * i] =
-                (inputReal * hrirReal) - (inputImag * hrirImag);
-        state->work[(2 * i) + 1] =
-                (inputReal * hrirImag) + (inputImag * hrirReal);
-    }
-
-    spatial_fft(state->work, 1);
-
-    for (i = 0; i < frameCount; i++) {
-        float sample = state->work[2 * i];
-
-        if (i < DSP_SPATIAL_HISTORY_LENGTH) {
-            sample += overlap[i];
-        }
-        if (accumulate != 0) {
-            output[(2 * i) + channel] += sample;
-        }
-        else {
-            output[(2 * i) + channel] = sample;
-        }
-    }
-
-    /*
-     * Preserve the unconsumed old overlap when frameCount is shorter than
-     * 511, then add the current block's convolution tail. Iterating forward
-     * is safe because every old-overlap read is from a higher index.
-     */
-    for (i = 0; i < DSP_SPATIAL_HISTORY_LENGTH; i++) {
-        int tailIndex = frameCount + i;
-        float oldTail = 0.0f;
-
-        if (tailIndex < DSP_SPATIAL_HISTORY_LENGTH) {
-            oldTail = overlap[tailIndex];
-        }
-        overlap[i] = state->work[2 * tailIndex] + oldTail;
-    }
+    (void)state; (void)direction;
+    return -1; /* RPE requires an explicit coefficient configuration. */
 }
+static int spatial_prepare_dual(DspSpatialState *state, int a, int b)
+{
+    (void)state; (void)a; (void)b;
+    return -1;
+}
+#endif
 
 void dsp_spatial_reset(DspSpatialState *state)
 {
     if (state != 0) {
-        memset(state->leftOverlap, 0, sizeof(state->leftOverlap));
-        memset(state->rightOverlap, 0, sizeof(state->rightOverlap));
-        memset(state->secondLeftOverlap, 0,
-                sizeof(state->secondLeftOverlap));
-        memset(state->secondRightOverlap, 0,
-                sizeof(state->secondRightOverlap));
-        state->orbitMix = 0.0f;
-        state->orbitStep = 1.0f /
-                (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
+        memset(state, 0, sizeof(*state));
         state->preparedDirection = -1;
         state->preparedSecondDirection = -1;
-        state->preparedDual = 0;
     }
 }
 
-int dsp_spatial_process_inplace(DspSpatialState *state, int16_t *stereoPcm,
-        int frameCount, int direction)
+int dsp_spatial_load_hrir(DspSpatialState *state, int directionA,
+        int directionB, const int16_t *leftA, const int16_t *rightA,
+        const int16_t *leftB, const int16_t *rightB)
 {
-    int i;
-
-    if ((state == 0) || (stereoPcm == 0) || (frameCount <= 0) ||
-            (frameCount > DSP_SPATIAL_MAX_BLOCK_FRAMES)) {
+    if (!state || !leftA || !rightA || directionA < 0 ||
+            ((leftB == 0) != (rightB == 0)) || (leftB && directionB < 0))
         return -1;
-    }
+    dsp_spatial_reset(state);
+    spatial_prepare_fir(&state->sourceA, leftA, rightA);
+    if (leftB) spatial_prepare_fir(&state->sourceB, leftB, rightB);
+    state->preparedDirection = directionA;
+    state->preparedSecondDirection = directionB;
+    state->preparedDual = leftB != 0;
+    return 0;
+}
+
+int dsp_spatial_process_inplace(DspSpatialState *state, int16_t *pcm,
+        int frames, int direction)
+{
+    int n;
+    DspSpatialFir *fir;
+    if (!state || !pcm || frames < 1 || frames > DSP_SPATIAL_MAX_BLOCK_FRAMES)
+        return -1;
     if (((state->preparedDirection != direction) || state->preparedDual) &&
-            (spatial_prepare_direction(state, direction) < 0)) {
-        return -1;
+            spatial_prepare_direction(state, direction) < 0) return -1;
+    fir = &state->sourceA;
+    for (n = 0; n < frames; ++n)
+        fir->samples[DSP_SPATIAL_HRIR_LENGTH+n] =
+                (int16_t)(((int32_t)pcm[2*n] + pcm[2*n+1]) / 2);
+    for (n = 0; n < frames; ++n) {
+        int64_t left, right;
+        spatial_dot_pair(fir->samples+n+1, fir->reversed[0], fir->reversed[1],
+                &left, &right);
+        pcm[2*n] = spatial_quantize(left, 15u);
+        pcm[2*n+1] = spatial_quantize(right, 15u);
     }
+    spatial_keep_history(fir, frames);
+    return 0;
+}
 
-    for (i = 0; i < frameCount; i++) {
-        int16_t mono = spatial_downmix(stereoPcm, i);
-
-        state->inputSpectrum[2 * i] = (float)mono / 32768.0f;
-        state->inputSpectrum[(2 * i) + 1] = 0.0f;
-    }
-    for (i = frameCount; i < DSP_SPATIAL_FFT_SIZE; i++) {
-        state->inputSpectrum[2 * i] = 0.0f;
-        state->inputSpectrum[(2 * i) + 1] = 0.0f;
-    }
-    spatial_fft(state->inputSpectrum, 0);
-
-    spatial_convolve_ear(state, state->leftHrirSpectrum,
-            state->leftOverlap, state->outputBlock, frameCount, 0, 0);
-    spatial_convolve_ear(state, state->rightHrirSpectrum,
-            state->rightOverlap, state->outputBlock, frameCount, 1, 0);
-    for (i = 0; i < frameCount; i++) {
-        stereoPcm[2 * i] = spatial_float_to_pcm16(
-                state->outputBlock[2 * i]);
-        stereoPcm[(2 * i) + 1] = spatial_float_to_pcm16(
-                state->outputBlock[(2 * i) + 1]);
+int dsp_spatial_process_float(DspSpatialState *state, const int16_t *pcm,
+        int frames, int dual, float *outA, float *outB)
+{
+    int n, source;
+    if (!state || !pcm || !outA || (dual && !outB) || frames < 1 ||
+            frames > DSP_SPATIAL_MAX_BLOCK_FRAMES ||
+            state->preparedDirection < 0 || !!state->preparedDual != !!dual) return -1;
+    for (source = 0; source < (dual ? 2 : 1); ++source) {
+        DspSpatialFir *fir = source ? &state->sourceB : &state->sourceA;
+        float *out = source ? outB : outA;
+        for (n = 0; n < frames; ++n)
+            fir->samples[DSP_SPATIAL_HRIR_LENGTH+n] = dual ? pcm[2*n+source] :
+                    (int16_t)(((int32_t)pcm[2*n] + pcm[2*n+1]) / 2);
+        for (n = 0; n < frames; ++n) {
+            int64_t left, right;
+            spatial_dot_pair(fir->samples+n+1, fir->reversed[0], fir->reversed[1], &left, &right);
+            out[2*n] = (float)left * (1.0f/32768.0f);
+            out[2*n+1] = (float)right * (1.0f/32768.0f);
+        }
+        spatial_keep_history(fir, frames);
     }
     return 0;
 }
 
-int dsp_spatial_process_orbit_inplace(DspSpatialState *state,
-        int16_t *stereoPcm, int frameCount)
+int dsp_spatial_process_motion_float(DspSpatialState *state, const int16_t *pcm,
+        int frames, const int16_t bank[][2][512], int directions, const float *position, float *out,
+        int *fadeRemaining, int advanceFade)
 {
-    int i;
-
-    if (dsp_spatial_process_inplace(state, stereoPcm, frameCount,
-                DSP_SPATIAL_DIRECTION_40E045) < 0) {
-        return -1;
-    }
-
-    for (i = 0; i < frameCount; i++) {
-        int16_t measuredLeft = stereoPcm[2 * i];
-        int16_t measuredRight = stereoPcm[(2 * i) + 1];
-        float mix = state->orbitMix;
-        float left = (float)measuredLeft +
-                (((float)measuredRight - (float)measuredLeft) * mix);
-        float right = (float)measuredRight +
-                (((float)measuredLeft - (float)measuredRight) * mix);
-
-        stereoPcm[2 * i] = spatial_pcm_float_to_pcm16(left);
-        stereoPcm[(2 * i) + 1] = spatial_pcm_float_to_pcm16(right);
-
-        state->orbitMix += state->orbitStep;
-        if (state->orbitMix >= 1.0f) {
-            state->orbitMix = 1.0f;
-            state->orbitStep = -1.0f /
-                    (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
-        }
-        else if (state->orbitMix <= 0.0f) {
-            state->orbitMix = 0.0f;
-            state->orbitStep = 1.0f /
-                    (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
+    DspSpatialFir *fir=&state->sourceA;
+    int n;
+    if(frames<1 || frames>DSP_SPATIAL_MAX_BLOCK_FRAMES || directions<2) return -1;
+    for(n=0;n<frames;++n) fir->samples[512+n]=(int16_t)(((int32_t)pcm[2*n]+pcm[2*n+1])/2);
+    for(n=0;n<frames;++n) {
+        float index=position[n]*(directions/360.0f);
+        int a=(int)index, b;
+        float mix;
+        int64_t al,ar,bl,br;
+        if(a>=directions) a=0;
+        b=(a+1)%directions; mix=index-(int)index;
+        spatial_dot_pair(fir->samples+n+1,bank[a][0],bank[a][1],&al,&ar);
+        spatial_dot_pair(fir->samples+n+1,bank[b][0],bank[b][1],&bl,&br);
+        out[2*n]=((1.0f-mix)*(float)al+mix*(float)bl)*(1.0f/32768.0f);
+        out[2*n+1]=((1.0f-mix)*(float)ar+mix*(float)br)*(1.0f/32768.0f);
+        if(fadeRemaining && *fadeRemaining>0) {
+            float oldWeight=*fadeRemaining/2205.0f;
+            spatial_dot_pair(fir->samples+n+1,fir->reversed[0],fir->reversed[1],&al,&ar);
+            out[2*n]=oldWeight*(float)al*(1.0f/32768.0f)+(1-oldWeight)*out[2*n];
+            out[2*n+1]=oldWeight*(float)ar*(1.0f/32768.0f)+(1-oldWeight)*out[2*n+1];
+            if(advanceFade) --*fadeRemaining;
         }
     }
+    spatial_keep_history(fir,frames);
     return 0;
 }
 
 int dsp_spatial_process_dual_inplace(DspSpatialState *state,
-        int16_t *stereoPcm, int frameCount)
+        int16_t *pcm, int frames)
 {
-    return dsp_spatial_process_dual_directions_inplace(state, stereoPcm,
-            frameCount, DSP_SPATIAL_DIRECTION_60E250,
-            DSP_SPATIAL_DIRECTION_40E045);
+    return dsp_spatial_process_dual_directions_inplace(state, pcm, frames,
+            DSP_SPATIAL_DIRECTION_60E250, DSP_SPATIAL_DIRECTION_40E045);
 }
 
 int dsp_spatial_process_dual_directions_inplace(DspSpatialState *state,
-        int16_t *stereoPcm, int frameCount, int directionA, int directionB)
+        int16_t *pcm, int frames, int directionA, int directionB)
 {
-    int i;
-
-    if ((state == 0) || (stereoPcm == 0) || (frameCount <= 0) ||
-            (frameCount > DSP_SPATIAL_MAX_BLOCK_FRAMES)) {
+    int n;
+    DspSpatialFir *a, *b;
+    if (!state || !pcm || frames < 1 || frames > DSP_SPATIAL_MAX_BLOCK_FRAMES)
         return -1;
+    if ((!state->preparedDual || state->preparedDirection != directionA ||
+            state->preparedSecondDirection != directionB) &&
+            spatial_prepare_dual(state, directionA, directionB) < 0) return -1;
+    a = &state->sourceA;
+    b = &state->sourceB;
+    /* Save both input channels before overwriting the interleaved buffer. */
+    for (n = 0; n < frames; ++n) {
+        a->samples[DSP_SPATIAL_HRIR_LENGTH+n] = pcm[2*n];
+        b->samples[DSP_SPATIAL_HRIR_LENGTH+n] = pcm[2*n+1];
     }
-    if ((!state->preparedDual || (state->preparedDirection != directionA) ||
-            (state->preparedSecondDirection != directionB)) &&
-            (spatial_prepare_dual(state, directionA, directionB) < 0)) {
-        return -1;
+    for (n = 0; n < frames; ++n) {
+        int64_t al, ar, bl, br;
+        spatial_dot_pair(a->samples+n+1, a->reversed[0], a->reversed[1], &al, &ar);
+        spatial_dot_pair(b->samples+n+1, b->reversed[0], b->reversed[1], &bl, &br);
+        /* Equal weights, one final rounding/saturation after mixing.
+         * Clipping either source first would corrupt cancellation/headroom. */
+        pcm[2*n] = spatial_quantize(al+bl, 16u);
+        pcm[2*n+1] = spatial_quantize(ar+br, 16u);
     }
-
-    for (i = 0; i < frameCount; i++) {
-        state->secondInput[i] = stereoPcm[(2 * i) + 1];
-        state->inputSpectrum[2 * i] =
-                (float)stereoPcm[2 * i] / 32768.0f;
-        state->inputSpectrum[(2 * i) + 1] = 0.0f;
-    }
-    for (i = frameCount; i < DSP_SPATIAL_FFT_SIZE; i++) {
-        state->inputSpectrum[2 * i] = 0.0f;
-        state->inputSpectrum[(2 * i) + 1] = 0.0f;
-    }
-    spatial_fft(state->inputSpectrum, 0);
-
-    spatial_convolve_ear(state, state->leftHrirSpectrum,
-            state->leftOverlap, state->outputBlock, frameCount, 0, 0);
-    spatial_convolve_ear(state, state->rightHrirSpectrum,
-            state->rightOverlap, state->outputBlock, frameCount, 1, 0);
-
-    for (i = 0; i < frameCount; i++) {
-        state->inputSpectrum[2 * i] =
-                (float)state->secondInput[i] / 32768.0f;
-        state->inputSpectrum[(2 * i) + 1] = 0.0f;
-    }
-    for (i = frameCount; i < DSP_SPATIAL_FFT_SIZE; i++) {
-        state->inputSpectrum[2 * i] = 0.0f;
-        state->inputSpectrum[(2 * i) + 1] = 0.0f;
-    }
-    spatial_fft(state->inputSpectrum, 0);
-
-    spatial_convolve_ear(state, state->secondLeftHrirSpectrum,
-            state->secondLeftOverlap, state->outputBlock,
-            frameCount, 0, 1);
-    spatial_convolve_ear(state, state->secondRightHrirSpectrum,
-            state->secondRightOverlap, state->outputBlock,
-            frameCount, 1, 1);
-
-    /* Equal linear weights leave headroom when both sources peak together. */
-    for (i = 0; i < frameCount; i++) {
-        stereoPcm[2 * i] = spatial_float_to_pcm16(
-                0.5f * state->outputBlock[2 * i]);
-        stereoPcm[(2 * i) + 1] = spatial_float_to_pcm16(
-                0.5f * state->outputBlock[(2 * i) + 1]);
-    }
+    spatial_keep_history(a, frames);
+    spatial_keep_history(b, frames);
     return 0;
 }

@@ -2,13 +2,13 @@
 
 日期：2026-11-01。以下步骤依据用户提供的 Ubuntu20 和 DM8168 输出编写，尚未在该虚拟机或板端代为执行。
 
-进度更新：用户已执行第 1～5 节。探针交叉编译、HTTP 下载、板端 Qt5 VNC 插件加载和初次 5900 监听已通过。随后 Windows 同一网卡/源地址的两次 TCP 测试先 True、后 False，ping 仍可达；服务稳定性尚未通过。第 6 节已调整为先捕获退出证据、再直接使用完整 VNC 客户端连接，避免用纯 TCP 短连接反复测试这套旧插件。证据见 [板端首次启动日志](evidence/qt-vnc-probe-2026-11-01/board-first-start.log)。
+进度更新：用户已执行第 1～5 节。探针交叉编译、HTTP 下载、板端 Qt5 VNC 插件加载和初次 5900 监听已通过。随后 Windows 同一网卡/源地址的两次 TCP 测试先 True、后 False，ping 仍可达；服务稳定性尚未通过。第 6 节已调整为先捕获退出证据、再直接使用完整 VNC 客户端连接，避免用纯 TCP 短连接反复测试这套旧插件。该次原始启动日志已从当前源码仓库移除。
 
 已知条件：Ubuntu 的 Qt5.9.7 qmake/moc/rcc/uic 为 x86-64 工具，Qt5Core 和 VNC 插件为 32 位 ARM；板端存在同版本运行库与 VNC 插件。目标 mkspec 为 `linux-TIarmv7-g++`，release 标志包含 Cortex-A8/NEON/softfp，编译器前缀为 `arm-none-linux-gnueabi-`。qmake 内嵌安装前缀仍是 `/home/qt_arm/qt5.9.7_install`，与 Ubuntu 文件实际位置不同。板端没有 ldd，后续通过 ELF 信息与实际启动日志验证依赖。
 
 ## 1. 将探针源码包复制到 Ubuntu
 
-使用已有虚拟机共享目录、拖放或文件传输方式，将 [探针源码包](evidence/qt-vnc-probe-2026-11-01/qt-vnc-probe-source.tar.gz) 放到 Ubuntu 的：
+以下为历史复现流程，所需独立探针源码和归档已不随本项目提供。只有另行取得对应的 `qt-vnc-probe-source.tar.gz` 后，才可将其放到 Ubuntu 的下列位置并执行后续步骤；现有业务 GUI 的连接使用 [VNC 转发说明](../tools/deploy/VNC_BRIDGE.md)。
 
 ```text
 /home/user/qt-vnc-probe-source.tar.gz

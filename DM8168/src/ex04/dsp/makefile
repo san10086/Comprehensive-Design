@@ -39,7 +39,7 @@ bin/$(PROFILE)/obj/Server.oe674: AudioAlgo.h ../shared/AppCommon.h ../shared/hri
 bin/$(PROFILE)/obj/AudioAlgo.oe674: AudioAlgo.h dsp_algorithm.h dsp_spatial.h ../shared/AppCommon.h ../shared/hrir_catalog.h
 bin/$(PROFILE)/obj/dsp_algorithm.oe674: dsp_algorithm.h
 bin/$(PROFILE)/obj/dsp_spatial.oe674: dsp_spatial.h \
-		dsp_spatial_coefficients.inc dsp_spatial_fft_twiddles.inc ../shared/hrir_catalog.h
+		dsp_spatial_coefficients.inc ../shared/hrir_catalog.h
 	@$(ECHO) "#"
 	@$(ECHO) "# Making $@ ..."
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SPATIAL_CFLAGS_$(PROFILE)) \

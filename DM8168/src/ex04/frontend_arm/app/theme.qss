@@ -39,6 +39,8 @@ QCheckBox::indicator { width: 17px; height: 17px; }
 QGroupBox { background: #ffffff; border: 1px solid #dce5ee; border-radius: 3px; margin-top: 9px; font-weight: bold; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
 QPlainTextEdit { background: #f8fafc; color: #3d5770; border: 1px solid #dce5ee; border-radius: 3px; padding: 8px; font-size: 12px; }
+QWidget#configurationSettings { background: #ffffff; }
+QLabel[role="configurationValue"] { font-size: 12px; }
 QScrollBar:vertical { background: #f4f7fa; width: 9px; margin: 0; }
 QScrollBar::handle:vertical { background: #c1d1e0; border-radius: 4px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }

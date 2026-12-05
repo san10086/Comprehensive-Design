@@ -1,16 +1,21 @@
 /*
  * main.c
  *
- * Mature ARM-side entry point. It uses host/syslink/syslinkDsp.h instead of
- * touching SysLink Notify/SharedRegion directly.
+ * ARM audio entry point. Transport is selected by host/backend/audioDsp.h;
+ * final offline builds define EX04_USE_RPE.
  */
 
+/* EZSDK GNU90 rules need the C99 stdio declarations for snprintf. */
+#ifndef _ISOC99_SOURCE
+#define _ISOC99_SOURCE 1
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <pthread.h>
 #include <errno.h>
+#include <sys/stat.h>
 
 #include "../../shared/AppCommon.h"
 #include "../../shared/hrir_catalog.h"
@@ -18,7 +23,15 @@
 #include "../audio/audioCapture.h"
 #include "../audio/audioPlayback.h"
 #include "../audio/audioWav.h"
-#include "../syslink/syslinkDsp.h"
+#include "../backend/audioDsp.h"
+#include "../backend/captureMap.h"
+#include "../backend/motionOptions.h"
+#ifdef EX04_ENGINE
+#include "../engine/audioEngine.h"
+#ifdef EX04_ENGINE_CLI
+#include "../engine/engineCli.h"
+#endif
+#endif
 
 #define APP_FRAME_BYTES 4
 #define APP_DEFAULT_AUDIO_SECONDS 5
@@ -37,7 +50,6 @@ static void fillPcm(short *pcm, int sampleCount, int round);
 static int verifyPassthrough(short *inPcm, short *outPcm, int byteCount);
 static int verifyAlgorithmOutput(int algorithmMode, short *inPcm,
         short *outPcm, int frameCount);
-static short saturatingMultiply(short value, int factor);
 static void dumpBytes(const char *label, short *pcm, int byteCount);
 static int runSmokeTest(const char *remoteProcName, int algorithmMode);
 static int runAudioPipeline(const char *remoteProcName, int durationSec,
@@ -102,6 +114,10 @@ typedef struct {
 } recordPipelineContext;
 
 static volatile sig_atomic_t gStopRequested = 0;
+/* Named file/audio CLI options; one pipeline runs in this process. */
+static int gRoomPreset = 1, gDistanceA = 10, gDistanceB = 10;
+static CaptureMap gCaptureMap;
+static MotionConfig gMotion;
 
 int main(int argc, char *argv[])
 {
@@ -118,6 +134,20 @@ int main(int argc, char *argv[])
     int         directionB = -1;
     int         checkOnly = 0;
     int         scan;
+    gMotion=motion_defaults();
+
+#ifdef EX04_ENGINE
+#ifdef EX04_ENGINE_CLI
+    if (argc>1 && strcmp(argv[1],"engine-ctl")==0)
+        return engineControlMain(argc-2,argv+2);
+    if (argc>1 && strcmp(argv[1],"engine-tap")==0)
+        return engineTapMain(argc-2,argv+2);
+#endif
+    if (argc>1 && strcmp(argv[1],"engine")==0)
+        return audioEngineMain(argc-2,argv+2);
+    if (argc>2 && strcmp(argv[1],"DSP")==0 && strcmp(argv[2],"engine")==0)
+        return audioEngineMain(argc-3,argv+3);
+#endif
 
     for (scan = 1; scan < argc; scan++) {
         if (strcmp(argv[scan], "--check") == 0) {
@@ -278,12 +308,33 @@ int main(int argc, char *argv[])
     if ((strcmp(mode, "smoke") == 0) &&
             ((algorithmMode == APP_ALGO_MODE_SPATIAL_40E045) ||
              (algorithmMode == APP_ALGO_MODE_SPATIAL_60E250) ||
-             (algorithmMode == APP_ALGO_MODE_ORBIT) ||
              (algorithmMode == APP_ALGO_MODE_DUAL_60_40) ||
              (algorithmMode == APP_ALGO_MODE_SPATIAL) ||
-             (algorithmMode == APP_ALGO_MODE_DUAL))) {
+             (algorithmMode == APP_ALGO_MODE_DUAL) || APP_ALGO_MODE_IS_ROOM(algorithmMode))) {
         printf("main: spatial modes require 44100-Hz file or audio mode\n");
         return (1);
+    }
+    if (APP_ALGO_MODE_IS_MOTION(algorithmMode) && !motion_valid(&gMotion)) return 1;
+    if (APP_ALGO_MODE_IS_ROOM(algorithmMode)) {
+        if (!strcmp(mode,"audio") && modeArg != NULL) {
+            fprintf(stderr,"main: realtime room output uses engine playback; use file mode to save a WAV\n");
+            return 1;
+        }
+#ifndef EX04_USE_RPE
+        printf("main: room modes require the RPE backend\n");
+        return 1;
+#else
+        if ((!APP_ALGO_MODE_IS_MOTION(algorithmMode) && hrir_direction_index(directionA) < 0) ||
+                (algorithmMode == APP_ALGO_MODE_ROOM_DUAL && hrir_direction_index(directionB) < 0)) return 1;
+#endif
+    }
+
+    /* Realtime room audio delegates to the engine, which resolves its mapping.
+     * The preflight-only path must still validate before the runner loads DSP. */
+    if ((!strcmp(mode, "record") || !strcmp(mode, "audio")) &&
+            (!APP_ALGO_MODE_IS_ROOM(algorithmMode) || checkOnly)) {
+        if (captureMapInit(&gCaptureMap) < 0) return 1;
+        captureMapLog(&gCaptureMap);
     }
 
     if (checkOnly) {
@@ -297,6 +348,35 @@ int main(int argc, char *argv[])
     }
 
     if (strcmp(mode, "audio") == 0) {
+        if (APP_ALGO_MODE_IS_ROOM(algorithmMode)) {
+#ifdef EX04_ENGINE
+            const char *names[7]={"--mode","--a","--b","--room","--distance-a","--distance-b","--seconds"};
+            int values[7], i, count=0;
+            char text[7][24], motionText[12][24], *args[40];
+            const char *motionNames[]={"--trajectory","--period-ms","--radius-tenths","--extent-tenths",
+                "--offset-tenths","--near-tenths","--far-tenths","--bearing","--clockwise","--motion-paused","--restart","--eccentricity-tenths"};
+            int motionValues[12];
+            values[0]=algorithmMode; values[1]=directionA; values[2]=directionB;
+            values[3]=gRoomPreset; values[4]=gDistanceA; values[5]=gDistanceB; values[6]=durationSec;
+            for(i=0;i<7;++i) {
+                if((i==1 && directionA<0) || (i==2 && directionB<0)) continue;
+                snprintf(text[i],sizeof(text[i]),"%d",values[i]);
+                args[count++]=(char *)names[i]; args[count++]=text[i];
+            }
+            if(APP_ALGO_MODE_IS_MOTION(algorithmMode)) {
+                motionValues[0]=gMotion.trajectory; motionValues[1]=gMotion.periodMs; motionValues[2]=gMotion.radius;
+                motionValues[3]=gMotion.extent; motionValues[4]=gMotion.offset; motionValues[5]=gMotion.nearDistance;
+                motionValues[6]=gMotion.farDistance; motionValues[7]=gMotion.bearing; motionValues[8]=gMotion.clockwise;
+                motionValues[9]=gMotion.paused; motionValues[10]=gMotion.restart; motionValues[11]=gMotion.eccentricity;
+                for(i=0;i<12;++i) { snprintf(motionText[i],sizeof(motionText[i]),"%d",motionValues[i]);
+                    args[count++]=(char *)motionNames[i]; args[count++]=motionText[i]; }
+            }
+            return audioEngineMain(count,args);
+#else
+            fprintf(stderr,"main: realtime room modes require an EX04_ENGINE build\n");
+            return 1;
+#endif
+        }
         return (runAudioPipeline(remoteProcName, durationSec, modeArg,
                 algorithmMode, directionA, directionB));
     }
@@ -316,7 +396,7 @@ int main(int argc, char *argv[])
 
 static int runSmokeTest(const char *remoteProcName, int algorithmMode)
 {
-    syslinkDspConfig cfg;
+    audioDspConfig cfg;
     short inPcm[APP_TEST_DATA_SIZE / sizeof(short)];
     short outPcm[APP_TEST_DATA_SIZE / sizeof(short)];
     int frameCount = APP_TEST_DATA_SIZE / APP_FRAME_BYTES;
@@ -328,6 +408,11 @@ static int runSmokeTest(const char *remoteProcName, int algorithmMode)
     cfg.remoteProcName = remoteProcName;
     cfg.frameBytes = APP_FRAME_BYTES;
     cfg.bufferBytes = APP_DEFAULT_BUFFER_SIZE;
+#ifdef EX04_USE_RPE
+    cfg.sampleRate = 44100;
+    cfg.channels = 2;
+    cfg.bitDepth = 16;
+#endif
     cfg.algorithmMode = algorithmMode;
     cfg.directionA = -1;
     cfg.directionB = -1;
@@ -335,8 +420,8 @@ static int runSmokeTest(const char *remoteProcName, int algorithmMode)
     printf("--> main: remote=%s, algorithm=%s\n",
             remoteProcName, algorithmModeName(algorithmMode));
 
-    if (syslinkDspInit(&cfg) < 0) {
-        printf("main: syslinkDspInit failed\n");
+    if (audioDspInit(&cfg) < 0) {
+        printf("main: audioDspInit failed\n");
         return (1);
     }
 
@@ -346,8 +431,8 @@ static int runSmokeTest(const char *remoteProcName, int algorithmMode)
         printf("main: round %d, frameCount=%d\n", round, frameCount);
         dumpBytes("main: before DSP", inPcm, APP_TEST_DATA_SIZE);
 
-        if (syslinkDspProcessFrames(inPcm, outPcm, frameCount) < 0) {
-            printf("main: syslinkDspProcessFrames failed\n");
+        if (audioDspProcessFrames(inPcm, outPcm, frameCount) < 0) {
+            printf("main: audioDspProcessFrames failed\n");
             status = 1;
             break;
         }
@@ -362,8 +447,8 @@ static int runSmokeTest(const char *remoteProcName, int algorithmMode)
         }
     }
 
-    if (syslinkDspClose() < 0) {
-        printf("main: syslinkDspClose failed\n");
+    if (audioDspClose() < 0) {
+        printf("main: audioDspClose failed\n");
         status = 1;
     }
 
@@ -376,7 +461,7 @@ static int runAudioPipeline(const char *remoteProcName, int durationSec,
 {
     audioConfig cfg;
     audioConfig pbCfg;
-    syslinkDspConfig dspCfg;
+    audioDspConfig dspCfg;
     audioPipelineContext ctx;
     int durationMs;
     int status = 0;
@@ -448,10 +533,14 @@ static int runAudioPipeline(const char *remoteProcName, int durationSec,
     dspCfg.algorithmMode = algorithmMode;
     dspCfg.directionA = directionA;
     dspCfg.directionB = directionB;
+#ifdef EX04_USE_RPE
+    dspCfg.roomPreset = gRoomPreset; dspCfg.distanceA = gDistanceA; dspCfg.distanceB = gDistanceB;
+    dspCfg.motion=gMotion;
+#endif
     dspCfg.ringSlots = APP_AUDIO_ASYNC_BLOCKS;
 
-    if (syslinkDspInit(&dspCfg) < 0) {
-        printf("main: syslinkDspInit failed\n");
+    if (audioDspInit(&dspCfg) < 0) {
+        printf("main: audioDspInit failed\n");
         status = 1;
         goto leave;
     }
@@ -488,8 +577,8 @@ leave:
     }
     audioWavClose(&ctx.wav);
 
-    if (syslinkDspClose() < 0) {
-        printf("main: syslinkDspClose failed\n");
+    if (audioDspClose() < 0) {
+        printf("main: audioDspClose failed\n");
         status = 1;
     }
 
@@ -559,7 +648,7 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
     audioWavFile wav;
     audioWavFile outWav;
     audioConfig cfg;
-    syslinkDspConfig dspCfg;
+    audioDspConfig dspCfg;
     short *inPcm = NULL;
     short *outPcm = NULL;
     int frameBytes;
@@ -576,6 +665,17 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
 
     memset(&wav, 0, sizeof(wav));
     memset(&outWav, 0, sizeof(outWav));
+    if (outFileName) {
+        struct stat inputStat, outputStat;
+        if (strcmp(fileName, outFileName) == 0 ||
+                (stat(fileName, &inputStat) == 0 && stat(outFileName, &outputStat) == 0 &&
+                 inputStat.st_ino != 0 && inputStat.st_dev == outputStat.st_dev &&
+                 inputStat.st_ino == outputStat.st_ino)) {
+            printf("main: input and output must be different files\n");
+            return 1;
+        }
+    }
+
 
     if (audioWavOpenRead(&wav, fileName) < 0) {
         printf("main: failed to open WAV file: %s\n", fileName);
@@ -646,9 +746,13 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
     dspCfg.algorithmMode = algorithmMode;
     dspCfg.directionA = directionA;
     dspCfg.directionB = directionB;
+#ifdef EX04_USE_RPE
+    dspCfg.roomPreset = gRoomPreset; dspCfg.distanceA = gDistanceA; dspCfg.distanceB = gDistanceB;
+    dspCfg.motion=gMotion;
+#endif
 
-    if (syslinkDspInit(&dspCfg) < 0) {
-        printf("main: syslinkDspInit failed\n");
+    if (audioDspInit(&dspCfg) < 0) {
+        printf("main: audioDspInit failed\n");
         status = 1;
         goto leave_wav;
     }
@@ -660,11 +764,18 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
         goto leave_dsp;
     }
 
-    while (!gStopRequested && (framesRead = audioWavReadFrames(&wav, inPcm,
-                    cfg.periodFrames)) > 0) {
-        processed = syslinkDspProcessFrames(inPcm, outPcm, framesRead);
+    while (!gStopRequested && processedFrames < inputFrames) {
+        int remaining = inputFrames - processedFrames;
+        int requested = remaining < cfg.periodFrames ? remaining : cfg.periodFrames;
+        framesRead = audioWavReadFrames(&wav, inPcm, requested);
+        if (framesRead != requested) {
+            printf("main: truncated WAV: expected=%d read=%d\n", requested, framesRead);
+            status = 1;
+            break;
+        }
+        processed = audioDspProcessFrames(inPcm, outPcm, framesRead);
         if (processed != framesRead) {
-            printf("main: syslinkDspProcessFrames file block failed\n");
+            printf("main: audioDspProcessFrames file block failed\n");
             status = 1;
             break;
         }
@@ -696,6 +807,43 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
         }
     }
 
+    /* Finite RPE renders append the complete FIR tail; legacy length is
+     * retained for comparison. Do not flush after cancellation or failure. */
+    if (status == 0 && !gStopRequested && processedFrames == inputFrames) {
+        int tail = audioDspTailFrames();
+        int tailWritten = 0;
+        int quietFrames = 0, roomTail = APP_ALGO_MODE_IS_ROOM(algorithmMode) && gRoomPreset != 0;
+#ifdef EX04_USE_RPE
+        if(APP_ALGO_MODE_IS_MOTION(algorithmMode) && rpeDspFreezeMotion()<0) status=1;
+#endif
+        memset(inPcm, 0, (size_t)bufferBytes);
+        while (!status && tailWritten < tail) {
+            int count = tail - tailWritten;
+            if (count > cfg.periodFrames) count = cfg.periodFrames;
+            if (audioDspProcessFrames(inPcm, outPcm, count) != count ||
+                    (playOutput && audioPbWrite(outPcm, count) != count) ||
+                    (saveOutput && audioWavWriteFrames(&outWav, outPcm, count) != count)) {
+                status = 1;
+                break;
+            }
+            tailWritten += count;
+            if (roomTail) {
+                int n;
+                for (n=0; n<count; ++n) {
+                    if (outPcm[2*n] >= -1 && outPcm[2*n] <= 1 &&
+                            outPcm[2*n+1] >= -1 && outPcm[2*n+1] <= 1) quietFrames++;
+                    else quietFrames=0;
+                }
+                if (tailWritten >= 511 && quietFrames >= 8820) break;
+            }
+        }
+        if (roomTail && quietFrames < 8820 && !status) {
+            fprintf(stderr,"ROOM_TAIL_FAILED: decay did not reach -90 dBFS for 200 ms\n"); status=1;
+        }
+        printf("main: finite tail=%d/%d outputFrames=%d\n",
+                tailWritten, tail, processedFrames + tailWritten);
+    }
+
     if (playOutput) {
         audioPbDrain();
         audioPbClose();
@@ -708,8 +856,8 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
     }
 
 leave_dsp:
-    if (syslinkDspClose() < 0) {
-        printf("main: syslinkDspClose failed\n");
+    if (audioDspClose() < 0) {
+        printf("main: audioDspClose failed\n");
         status = 1;
     }
 
@@ -743,6 +891,7 @@ static int audioPipelineCallback(short *pcmData, int frameCount, void *userData)
         return (-1);
     }
 
+    captureMapApply(&gCaptureMap, pcmData, frameCount);
     return (audioAsyncSubmit(ctx, pcmData, frameCount, payloadBytes));
 }
 
@@ -910,10 +1059,10 @@ static void *audioAsyncWorker(void *arg)
         }
 
         block = &ctx->blocksPool[index];
-        processed = syslinkDspProcessFrames(block->inPcm, block->outPcm,
+        processed = audioDspProcessFrames(block->inPcm, block->outPcm,
                 block->frameCount);
         if (processed != block->frameCount) {
-            printf("main: syslinkDspProcessFrames audio failed\n");
+            printf("main: audioDspProcessFrames audio failed\n");
             audioAsyncAbort(ctx, index);
             break;
         }
@@ -1027,6 +1176,7 @@ static int recordCallback(short *pcmData, int frameCount, void *userData)
         return (-1);
     }
 
+    captureMapApply(&gCaptureMap, pcmData, frameCount);
     written = audioWavWriteFrames(&ctx->wav, pcmData, frameCount);
     if (written != frameCount) {
         printf("main: audioWavWriteFrames mismatch: asked=%d written=%d\n",
@@ -1052,21 +1202,35 @@ static void handleSignal(int signum)
 static void printUsage(const char *prog)
 {
     printf("Usage:\n");
+#ifdef EX04_ENGINE
+    printf("  %s engine [--socket /tmp/ex04-engine.sock] [--seconds N] [--mode N] [--a CODE] [--b CODE] [--check]\n",prog);
+#ifdef EX04_ENGINE_CLI
+    printf("  %s engine-ctl /path/engine.sock COMMAND [ARGS...]\n",prog);
+    printf("  %s engine-tap /path/wave.sock SECONDS [INITIAL_PAUSE_SECONDS]\n",prog);
+#endif
+#endif
     printf("  %s directions\n", prog);
     printf("  %s [DSP] file --input in.wav [--output out.wav] --algo spatial --elevation E --azimuth A\n", prog);
     printf("  %s [DSP] audio [--seconds N] [--output out.wav] --algo spatial --elevation E --azimuth A\n", prog);
     printf("  %s [DSP] file --input sources.wav --algo dual --a-elevation E --a-azimuth A --b-elevation E --b-azimuth A\n", prog);
     printf("  %s record --output out.wav [--seconds N]\n", prog);
     printf("  --algo accepts existing algorithms; --check validates without hardware.\n");
+    printf("  Capture: EX04_CAPTURE_SWAP=0|1 overrides the platform default (DM8168=1).\n");
+    printf("  RPE: --algo room|room-dual, existing single/dual direction options,\n");
+    printf("  RPE motion: --algo motion --trajectory circle|line|radial|tilted40|front-circle --period-ms 4000..60000\n");
+    printf("    --radius-tenths N --eccentricity-tenths 0..35 --extent-tenths N --offset-tenths N --near-tenths N --far-tenths N\n");
+    printf("    --bearing 0..359 --clockwise 0|1 --motion-paused 0|1 --restart N; --room dry|small|hall\n");
+    printf("       --room dry|small|hall, --distance 1.0..8.0 (single),\n");
+    printf("       --a-distance 1.0..8.0 --b-distance 1.0..8.0 (dual).\n");
     printf("  New spatial/dual angles must match an entry in directions; no interpolation.\n");
-    printf("  %s [DSP] smoke [passthrough|swap|gain2|gain3|gain5|speed2]\n", prog);
-    printf("  %s [DSP] audio [seconds] [output.wav] [passthrough|swap|gain2|gain3|gain5|spatial40|spatial60|orbit|dual4060]\n", prog);
+    printf("  %s [DSP] smoke [passthrough|swap|speed2]\n", prog);
+    printf("  %s [DSP] audio [seconds] [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]\n", prog);
     printf("  %s [DSP] record output.wav [seconds]\n", prog);
-    printf("  %s [DSP] file input.wav [output.wav] [passthrough|swap|gain2|gain3|gain5|speed2|spatial40|spatial60|orbit|dual4060]\n", prog);
-    printf("  %s smoke [passthrough|swap|gain2|gain3|gain5|speed2]\n", prog);
-    printf("  %s audio [seconds] [output.wav] [passthrough|swap|gain2|gain3|gain5|spatial40|spatial60|orbit|dual4060]\n", prog);
+    printf("  %s [DSP] file input.wav [output.wav] [passthrough|swap|speed2|spatial40|spatial60|dual4060]\n", prog);
+    printf("  %s smoke [passthrough|swap|speed2]\n", prog);
+    printf("  %s audio [seconds] [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]\n", prog);
     printf("  %s record output.wav [seconds]\n", prog);
-    printf("  %s file input.wav [output.wav] [passthrough|swap|gain2|gain3|gain5|speed2|spatial40|spatial60|orbit|dual4060]\n", prog);
+    printf("  %s file input.wav [output.wav] [passthrough|swap|speed2|spatial40|spatial60|dual4060]\n", prog);
 }
 
 static int parseAlgorithmMode(const char *text, int *algorithmMode)
@@ -1089,29 +1253,11 @@ static int parseAlgorithmMode(const char *text, int *algorithmMode)
             (strcmp(text, "1") == 0)) {
         mode = APP_ALGO_MODE_SWAP_STEREO;
     }
-    else if ((strcmp(text, "gain2") == 0) ||
-            (strcmp(text, "gain_x2") == 0) ||
-            (strcmp(text, "x2") == 0) ||
-            (strcmp(text, "2") == 0)) {
-        mode = APP_ALGO_MODE_GAIN_X2;
-    }
     else if ((strcmp(text, "speed2") == 0) ||
             (strcmp(text, "speed_x2") == 0) ||
             (strcmp(text, "2x") == 0) ||
             (strcmp(text, "3") == 0)) {
         mode = APP_ALGO_MODE_SPEED2;
-    }
-    else if ((strcmp(text, "gain3") == 0) ||
-            (strcmp(text, "gain_x3") == 0) ||
-            (strcmp(text, "x3") == 0) ||
-            (strcmp(text, "4") == 0)) {
-        mode = APP_ALGO_MODE_GAIN_X3;
-    }
-    else if ((strcmp(text, "gain5") == 0) ||
-            (strcmp(text, "gain_x5") == 0) ||
-            (strcmp(text, "x5") == 0) ||
-            (strcmp(text, "5") == 0)) {
-        mode = APP_ALGO_MODE_GAIN_X5;
     }
     else if ((strcmp(text, "spatial40") == 0) ||
             (strcmp(text, "spatial_40e045") == 0) ||
@@ -1125,17 +1271,15 @@ static int parseAlgorithmMode(const char *text, int *algorithmMode)
             (strcmp(text, "7") == 0)) {
         mode = APP_ALGO_MODE_SPATIAL_60E250;
     }
-    else if ((strcmp(text, "orbit") == 0) ||
-            (strcmp(text, "spatial_orbit") == 0) ||
-            (strcmp(text, "8") == 0)) {
-        mode = APP_ALGO_MODE_ORBIT;
-    }
     else if ((strcmp(text, "dual4060") == 0) ||
             (strcmp(text, "dual_60_40") == 0) ||
             (strcmp(text, "dual") == 0) ||
             (strcmp(text, "9") == 0)) {
         mode = APP_ALGO_MODE_DUAL_60_40;
     }
+    else if (strcmp(text, "motion") == 0) { mode = APP_ALGO_MODE_MOTION; }
+    else if (strcmp(text, "room") == 0) mode = APP_ALGO_MODE_ROOM;
+    else if (strcmp(text, "room-dual") == 0) mode = APP_ALGO_MODE_ROOM_DUAL;
     else {
         return (-1);
     }
@@ -1151,26 +1295,21 @@ static const char *algorithmModeName(int algorithmMode)
             return "passthrough";
         case APP_ALGO_MODE_SWAP_STEREO:
             return "swap";
-        case APP_ALGO_MODE_GAIN_X2:
-            return "gain2";
         case APP_ALGO_MODE_SPEED2:
             return "speed2";
-        case APP_ALGO_MODE_GAIN_X3:
-            return "gain3";
-        case APP_ALGO_MODE_GAIN_X5:
-            return "gain5";
         case APP_ALGO_MODE_SPATIAL_40E045:
             return "spatial40";
         case APP_ALGO_MODE_SPATIAL_60E250:
             return "spatial60";
-        case APP_ALGO_MODE_ORBIT:
-            return "orbit";
         case APP_ALGO_MODE_DUAL_60_40:
             return "dual4060";
         case APP_ALGO_MODE_SPATIAL:
             return "spatial";
         case APP_ALGO_MODE_DUAL:
             return "dual";
+        case APP_ALGO_MODE_MOTION: return "motion";
+        case APP_ALGO_MODE_ROOM: return "room";
+        case APP_ALGO_MODE_ROOM_DUAL: return "room-dual";
         default:
             return "unknown";
     }
@@ -1230,16 +1369,25 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
 {
     const char *names[] = {"--input", "--output", "--seconds", "--algo",
         "--elevation", "--azimuth", "--a-elevation", "--a-azimuth",
-        "--b-elevation", "--b-azimuth"};
+        "--b-elevation", "--b-azimuth", "--room", "--distance", "--a-distance", "--b-distance"};
     unsigned int seen = 0;
     int angles[6] = {0};
     while (argi < argc) {
         int option;
         const char *value;
-        for (option = 0; option < 10; option++) {
+        for (option = 0; option < 14; option++) {
             if (strcmp(argv[argi], names[option]) == 0) break;
         }
-        if ((option == 10) || (seen & (1u << option)) || (++argi >= argc)) {
+        if(option==14 && argi+1<argc) {
+            int motionOption=motion_option(&gMotion,argv[argi],argv[argi+1]);
+            if(motionOption<0) return -1;
+            if(motionOption>0) {
+                unsigned int bit=1u<<(motionOption+13);
+                if(seen&bit) return -1;
+                seen|=bit; argi+=2; continue;
+            }
+        }
+        if ((option == 14) || (seen & (1u << option)) || (++argi >= argc)) {
             printf("main: unknown, duplicate, or incomplete option\n");
             return (-1);
         }
@@ -1256,6 +1404,22 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
             else if (strcmp(value, "dual") == 0) *algorithm = APP_ALGO_MODE_DUAL;
             else if (parseAlgorithmMode(value, algorithm) < 0) return (-1);
         }
+        else if (option == 10) {
+            if (!strcmp(value,"dry")) gRoomPreset=0;
+            else if (!strcmp(value,"small")) gRoomPreset=1;
+            else if (!strcmp(value,"hall")) gRoomPreset=2;
+            else return -1;
+        }
+        else if (option >= 11) {
+            int tenths;
+            /* Canonical decimal distance, one optional fractional digit. */
+            if (value[0] < '1' || value[0] > '8' ||
+                    (value[1] && (value[1] != '.' || value[2] < '0' ||
+                     value[2] > '9' || value[3]))) return -1;
+            tenths=(value[0]-'0')*10+(value[1] ? value[2]-'0' : 0);
+            if (tenths > 80) return -1;
+            if (option == 13) gDistanceB=tenths; else gDistanceA=tenths;
+        }
         else if (parseAngle(value, (option % 2 == 0) ? -90 : 0,
                 (option % 2 == 0) ? 90 : 359, &angles[option - 4]) < 0) return (-1);
     }
@@ -1271,19 +1435,26 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
     else if (strcmp(mode, "smoke") == 0) {
         if (seen & ~8u) return (-1);
     }
-    if (*algorithm == APP_ALGO_MODE_SPATIAL) {
+    if(!APP_ALGO_MODE_IS_MOTION(*algorithm) && (seen & 0x1ffc000u)) return -1;
+    motion_canonicalize(&gMotion);
+    if(APP_ALGO_MODE_IS_MOTION(*algorithm) && !motion_valid(&gMotion)) return -1;
+    if(APP_ALGO_MODE_IS_MOTION(*algorithm) && (seen & 0x3800u)) return -1;
+    if (!APP_ALGO_MODE_IS_ROOM(*algorithm) && (seen & 0x3c00u)) return -1;
+    if (*algorithm == APP_ALGO_MODE_ROOM && (seen & 0x3000u)) return -1;
+    if (*algorithm == APP_ALGO_MODE_ROOM_DUAL && (seen & 0x800u)) return -1;
+    if (*algorithm == APP_ALGO_MODE_SPATIAL || *algorithm == APP_ALGO_MODE_ROOM) {
         if ((seen & 0x3f0u) != 0x30u) return (-1);
         *directionA = HRIR_DIRECTION_CODE(angles[0], angles[1]);
     }
-    else if (*algorithm == APP_ALGO_MODE_DUAL) {
+    else if (*algorithm == APP_ALGO_MODE_DUAL || *algorithm == APP_ALGO_MODE_ROOM_DUAL) {
         if ((seen & 0x3f0u) != 0x3c0u) return (-1);
         *directionA = HRIR_DIRECTION_CODE(angles[2], angles[3]);
         *directionB = HRIR_DIRECTION_CODE(angles[4], angles[5]);
     }
     else if (seen & 0x3f0u) return (-1);
-    if (((*algorithm == APP_ALGO_MODE_SPATIAL) || (*algorithm == APP_ALGO_MODE_DUAL)) &&
+    if (((*algorithm == APP_ALGO_MODE_SPATIAL) || (*algorithm == APP_ALGO_MODE_DUAL) || (*algorithm == APP_ALGO_MODE_ROOM || *algorithm == APP_ALGO_MODE_ROOM_DUAL)) &&
             ((hrir_direction_index(*directionA) < 0) ||
-             ((*algorithm == APP_ALGO_MODE_DUAL) && (hrir_direction_index(*directionB) < 0)))) {
+             (((*algorithm == APP_ALGO_MODE_DUAL) || (*algorithm == APP_ALGO_MODE_ROOM_DUAL)) && (hrir_direction_index(*directionB) < 0)))) {
         printf("main: requested HRIR direction is unavailable; use ./run.sh directions\n");
         return (-1);
     }
@@ -1328,10 +1499,6 @@ static int verifyAlgorithmOutput(int algorithmMode, short *inPcm,
             expectedL = inPcm[(2 * i) + 1];
             expectedR = inPcm[2 * i];
         }
-        else if (algorithmMode == APP_ALGO_MODE_GAIN_X2) {
-            expectedL = saturatingMultiply(inPcm[2 * i], 2);
-            expectedR = saturatingMultiply(inPcm[(2 * i) + 1], 2);
-        }
         else if (algorithmMode == APP_ALGO_MODE_SPEED2) {
             if (i < ((frameCount + 1) / 2)) {
                 expectedL = inPcm[4 * i];
@@ -1341,14 +1508,6 @@ static int verifyAlgorithmOutput(int algorithmMode, short *inPcm,
                 expectedL = 0;
                 expectedR = 0;
             }
-        }
-        else if (algorithmMode == APP_ALGO_MODE_GAIN_X3) {
-            expectedL = saturatingMultiply(inPcm[2 * i], 3);
-            expectedR = saturatingMultiply(inPcm[(2 * i) + 1], 3);
-        }
-        else if (algorithmMode == APP_ALGO_MODE_GAIN_X5) {
-            expectedL = saturatingMultiply(inPcm[2 * i], 10);
-            expectedR = saturatingMultiply(inPcm[(2 * i) + 1], 10);
         }
         else {
             return (-1);
@@ -1364,20 +1523,6 @@ static int verifyAlgorithmOutput(int algorithmMode, short *inPcm,
 
     printf("main: DSP %s verified\n", algorithmModeName(algorithmMode));
     return (0);
-}
-
-static short saturatingMultiply(short value, int factor)
-{
-    int tmp = (int)value * factor;
-
-    if (tmp > 32767) {
-        tmp = 32767;
-    }
-    if (tmp < -32768) {
-        tmp = -32768;
-    }
-
-    return ((short)tmp);
 }
 
 static void dumpBytes(const char *label, short *pcm, int byteCount)

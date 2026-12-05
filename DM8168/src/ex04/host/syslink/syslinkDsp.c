@@ -158,8 +158,7 @@ int syslinkDspInit(const syslinkDspConfig *cfg)
         }
     }
 
-    if ((algorithmMode < APP_ALGO_MODE_PASSTHROUGH) ||
-            (algorithmMode > APP_ALGO_MODE_MAX)) {
+    if (!APP_ALGO_MODE_IS_VALID(algorithmMode) || APP_ALGO_MODE_IS_ROOM(algorithmMode)) {
         printf("syslinkDspInit: invalid algorithmMode=%d\n",
                 algorithmMode);
         return (-1);

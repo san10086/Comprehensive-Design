@@ -112,6 +112,55 @@ private slots:
         QVERIFY(!request.validate().isEmpty());
     }
 
+    void invalidCaptureEnvironmentRejectsBeforeFirmware()
+    {
+        const char *old = getenv("EX04_CAPTURE_SWAP");
+        const bool hadValue = old != 0;
+        const QByteArray saved = old ? QByteArray(old) : QByteArray();
+        const QStringList invalid = QStringList() << "" << "2" << "true" << "01";
+        foreach (const QString &value, invalid) {
+            setenv("EX04_CAPTURE_SWAP", value.toLatin1().constData(), 1);
+            PipelineRunner runner;
+            QSignalSpy logs(&runner, SIGNAL(log(QString)));
+            RunRequest request; request.mode = "audio";
+            const bool started = runner.startRpe(directory_, request, QString());
+            if (hadValue) setenv("EX04_CAPTURE_SWAP", saved.constData(), 1);
+            else unsetenv("EX04_CAPTURE_SWAP");
+            QVERIFY(!started);
+            QVERIFY(!runner.isBusy());
+            QVERIFY(trace().isEmpty());
+            QVERIFY(!QFile::exists(directory_ + "/.rpe-run.lock"));
+            QVERIFY(!logs.isEmpty());
+            QVERIFY(logs.last().at(0).toString().contains("EX04_CAPTURE_SWAP"));
+        }
+    }
+
+    void rpeLifecycleAndRecovery()
+    {
+        writeFile("dm81xx_c6xdsp_release.xe674", "fake RPE image", false);
+        writeFile("firmware_loader", "#!/bin/sh\nprintf 'rpe %s\\n' \"$3\" >> trace\nexit 0\n");
+        writeFile("app_host_rpe", "#!/bin/sh\necho 'main: control ready'\nprintf '<%s>\\n' \"$@\" >> trace\nexit 1\n");
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", QFile::encodeName(directory_) + ":" + oldPath);
+        RunRequest request; request.mode = "file"; request.inputWav = "literal ; $(name).wav";
+        request.outputWav = "result.wav"; request.algorithm = "passthrough";
+        PipelineRunner runner;
+        QSignalSpy done(&runner, SIGNAL(finished(bool,QString)));
+        const bool started = runner.startRpe(directory_, request, QString());
+        const bool finished = started && waitFor(done);
+        qputenv("PATH", oldPath);
+        QVERIFY(started); QVERIFY(finished); QVERIFY(!done.at(0).at(0).toBool());
+        QVERIFY(!runner.isBlocked()); QVERIFY(!QFile::exists(directory_ + "/.rpe-run.lock"));
+        QCOMPARE(trace(), QByteArray("rpe start\n<DSP>\n<file>\n<--input>\n<literal ; $(name).wav>\n<--output>\n<result.wav>\n<--algo>\n<passthrough>\nrpe stop\n"));
+        writeFile("app_host_rpe", "#!/bin/sh\necho 'main: control ready'\nexit 0\n");
+        qputenv("PATH", QFile::encodeName(directory_) + ":" + oldPath);
+        done.clear();
+        const bool restarted = runner.startRpe(directory_, request, QString());
+        const bool completed = restarted && waitFor(done);
+        qputenv("PATH", oldPath);
+        QVERIFY(restarted); QVERIFY(completed); QVERIFY(done.at(0).at(0).toBool());
+    }
+
     void lifecycleAndArguments()
     {
         RunRequest request;

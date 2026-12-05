@@ -442,7 +442,7 @@ static Int Server_handleAlgorithmMode(UInt32 payload)
     AudioAlgoParams params;
     UInt32 i;
 
-    if (payload > APP_ALGO_MODE_MAX) {
+    if (!APP_ALGO_MODE_IS_VALID(payload) || APP_ALGO_MODE_IS_ROOM(payload)) {
         Log_error1("Server_exec: Invalid algorithm mode: %d",
                 (IArg)payload);
         return (-1);

@@ -1,0 +1,14 @@
+QT += core testlib
+QT -= gui
+greaterThan(QT_MAJOR_VERSION, 5): QT += core5compat
+TEMPLATE = app
+TARGET = test_engine_client
+CONFIG += console warn_on
+CONFIG -= app_bundle
+INCLUDEPATH += ../app
+SOURCES += test_engine_client.cpp ../app/EngineClient.cpp ../app/AudioBackend.cpp ../app/PipelineRunner.cpp ../app/RunRequest.cpp
+SOURCES += ../app/AudioProcess.cpp
+HEADERS += ../app/EngineClient.h ../app/AudioBackend.h ../app/PipelineRunner.h ../app/RunRequest.h
+HEADERS += ../app/AudioProcess.h
+HEADERS += ../app/UiTiming.h
+linux: LIBS += -ldl

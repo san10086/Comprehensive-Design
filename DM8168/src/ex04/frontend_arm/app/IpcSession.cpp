@@ -93,7 +93,7 @@ IpcSession::~IpcSession()
         reader_->wait();
     }
     if (peer_.state() != QProcess::NotRunning) {
-        peer_.kill(); // This demo child owns no DSP/audio resources.
+        peer_.kill(); // This IPC validation child owns no DSP/audio resources.
         peer_.waitForFinished(1000);
     }
     cleanup();
