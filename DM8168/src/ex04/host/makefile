@@ -45,9 +45,9 @@ help:
 	@$(ECHO) "make                  # build host executable"
 	@$(ECHO) "make clean            # clean generated files"
 	@$(ECHO) "app_host DSP smoke    # SysLink smoke test"
-	@$(ECHO) "app_host DSP audio 5 [output.wav] [passthrough|swap|gain2|gain3|gain5|spatial40|spatial60|orbit|dual4060]  # threaded ALSA -> DSP -> playback, optionally save DSP output"
+	@$(ECHO) "app_host DSP audio 5 [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]  # threaded ALSA -> DSP -> playback, optionally save DSP output"
 	@$(ECHO) "app_host DSP record output.wav 5  # ALSA capture -> WAV"
-	@$(ECHO) "app_host DSP file input.wav [output.wav] [passthrough|swap|gain2|gain3|gain5|speed2|spatial40|spatial60|orbit|dual4060]  # WAV file -> DSP -> playback"
+	@$(ECHO) "app_host DSP file input.wav [output.wav] [passthrough|swap|speed2|spatial40|spatial60|dual4060]  # WAV file -> DSP -> playback"
 
 install:
 	@$(ECHO) "#"
@@ -68,7 +68,7 @@ bin/$(PROFILE)/app_host: $(objs) $(libs)
 	$(LD) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 bin/$(PROFILE)/obj/main.ov5T: app/main.c ../shared/AppCommon.h ../shared/hrir_catalog.h \
-        syslink/syslinkDsp.h $(AUDIO_DIR)/audioConfig.h \
+        backend/audioDsp.h backend/captureMap.h backend/motionOptions.h ../shared/MotionConfig.h syslink/syslinkDsp.h $(AUDIO_DIR)/audioConfig.h \
         $(AUDIO_DIR)/audioCapture.h $(AUDIO_DIR)/audioPlayback.h \
         $(AUDIO_DIR)/audioWav.h
 	@$(ECHO) "#"

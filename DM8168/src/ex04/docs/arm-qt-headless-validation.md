@@ -1,6 +1,6 @@
 # 无显示设备时的 ARM Qt 验证路径
 
-> 2026-11-01 整理更新：当前构建与部署按 [XFTP 更新编译打包说明书](空间处理与Qt更新编译打包说明书_XFTP.md) 操作；最新结果以 [构建与板端回传](evidence/arm-build-2026-11-01/README.md) 为准。用户已确认 ARM 构建、VNC 中文与波形显示及一次重连；HDMI/鼠标、长期运行、真实音频和显示/DSP 共存仍待验收。下文早期环境探测结果按历史阶段阅读。
+> 历史环境资料：下文保留 2026-11-01 的配置与排查过程，原始构建和板端回传文件已从当前源码仓库移除。构建、传输及显示配置见 [XFTP 操作说明书](空间处理与Qt更新编译打包说明书_XFTP.md)。
 
 日期：2026-11-01。适用当前 `frontend_arm/` 工程。本文补充 [环境配置报告](arm-qt-environment-setup-report.md)，不表示已在用户虚拟机或板端执行验证。
 
@@ -28,7 +28,7 @@ Ubuntu20 后续回传已定位以下候选环境：
 
 用户随后按 [当前环境的 Qt5 VNC 探针操作步骤](qt5-vnc-probe-runbook.md) 完成 Ubuntu 上的 SDK 前缀映射，qmake 和 make 均成功。构建日志使用 `arm-none-linux-gnueabi-g++` 和 ARMv7-A/Cortex-A8/NEON/softfp 标志，链接 Qt5Widgets/Qt5Gui/Qt5Core；产物位于 `/home/user/qt-vnc-probe/build-qt597-arm/qt_syslink_probe`，`file` 确认为 32 位 ARM EABI5 ELF，动态解释器为 `/lib/ld-linux.so.3`。
 
-用户已通过 Ubuntu `192.168.1.41:8000` 将 24807 字节探针下载到板端 `/home/root/qt-vnc-probe/qt_syslink_probe`；板端加载器 `/lib/ld-linux.so.3` 指向 `ld-2.18.so`。启动日志明确出现 `loaded library .../libqvnc.so`、`QVncServer created on port 5900`、`QT_HEARTBEAT ... ticks=10 clicks=0`；netstat 确认 5900 LISTEN。原始回传已保存为 [板端首次启动日志](evidence/qt-vnc-probe-2026-11-01/board-first-start.log)。
+用户已通过 Ubuntu `192.168.1.41:8000` 将 24807 字节探针下载到板端 `/home/root/qt-vnc-probe/qt_syslink_probe`；板端加载器 `/lib/ld-linux.so.3` 指向 `ld-2.18.so`。启动日志明确出现 `loaded library .../libqvnc.so`、`QVncServer created on port 5900`、`QT_HEARTBEAT ... ticks=10 clicks=0`；netstat 确认 5900 LISTEN。该次原始回传日志已从当前源码仓库移除。
 
 用户随后在 Windows 从以太网地址 `192.168.1.43` 对板端 5900 测试：第一次 True，第二次 False，ping 仍可达。当前应记录为“瞬时 TCP 连接已成功、稳定连接未通过”，不能认定远程显示可用。Qt 官方 v5.9.7 源码的客户端断开处理存在未判空的光标清理路径，与短连接测试后服务消失的时序高度吻合；实际板端崩溃/退出原因仍待捕获。后续按 [探针操作步骤第 6 节](qt5-vnc-probe-runbook.md#6-windows连接并验收) 前台运行并直接连接 VNC，暂停纯 TCP 端口探测。
 

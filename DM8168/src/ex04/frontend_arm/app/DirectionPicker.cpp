@@ -27,6 +27,7 @@ DirectionPicker::DirectionPicker(const QString &name, const SoundDirection &init
     layout->addWidget(label);
     layout->addWidget(elevation_, 1);
     layout->addWidget(azimuth_, 1);
+    setMinimumHeight(36); // Do not clip styled combo boxes in compact room layouts.
     connect(elevation_, SIGNAL(currentIndexChanged(int)), this, SLOT(updateAzimuths()));
     connect(azimuth_, SIGNAL(currentIndexChanged(int)), this, SIGNAL(changed()));
 }

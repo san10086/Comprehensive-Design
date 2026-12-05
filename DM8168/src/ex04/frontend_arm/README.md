@@ -254,7 +254,7 @@ python3 frontend_arm/tests/test_host_stop.py
 鼠标、IPC 10 条消息、各业务模式、空间音效、停止后再次运行，以及现有
 Qt/SysLink 共存测试。桌面或 C 示例通过不代表目标板共存测试通过。
 
-本次本机验证结果见 [VALIDATION.md](VALIDATION.md)。
+测试源码位于 [tests/](tests/)，可按上述命令重新执行；历史验证记录已从当前源码仓库移除。
 
 ### 波形与 GUI 自动验收（桌面 Qt5）
 

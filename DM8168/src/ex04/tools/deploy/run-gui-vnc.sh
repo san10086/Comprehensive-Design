@@ -20,4 +20,5 @@ export QT_PLUGIN_PATH="$QT5_DIR/plugins"
 export QT_QPA_PLATFORM_PLUGIN_PATH="$QT5_DIR/plugins/platforms"
 export QT_QPA_FONTDIR="$EX04_FONT_DIR"
 export FONTCONFIG_FILE="$EX04_FONT_DIR/fonts.conf"
-exec ./ex04_frontend_arm -platform 'vnc:size=800x480:port=5900' "$@"
+export QT_QPA_PLATFORM='vnc:size=800x480:port=5900'
+exec ./run-qt5.sh "$@"

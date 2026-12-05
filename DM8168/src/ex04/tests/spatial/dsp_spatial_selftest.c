@@ -10,8 +10,7 @@
 
 #define TEST_INPUT_FRAMES 4097u
 #define ERROR_SIZE 256u
-#define DSP_FFT_MAX_ERROR_LSB 2
-#define DSP_ORBIT_MAX_ERROR_LSB 3
+#define DSP_FIR_MAX_ERROR_LSB 0
 #define DSP_DUAL_MAX_ERROR_LSB 3
 static int catalogTest = 0;
 
@@ -23,55 +22,6 @@ static int16_t dual_reference_sample(int16_t sourceA, int16_t sourceB)
         return (int16_t)((sum + 1) / 2);
     }
     return (int16_t)(-(((-sum) + 1) / 2));
-}
-
-static int16_t orbit_reference_sample(int16_t measured, int16_t mirrored,
-        float mix)
-{
-    float sample = (float)measured +
-            (((float)mirrored - (float)measured) * mix);
-
-    if (sample >= (float)INT16_MAX) {
-        return INT16_MAX;
-    }
-    if (sample <= (float)INT16_MIN) {
-        return INT16_MIN;
-    }
-    if (sample >= 0.0f) {
-        sample += 0.5f;
-    }
-    else {
-        sample -= 0.5f;
-    }
-    return (int16_t)sample;
-}
-
-static int test_orbit_turnaround(void)
-{
-    DspSpatialState state;
-    int16_t silence[16] = {0};
-    float step = 1.0f / (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
-
-    dsp_spatial_reset(&state);
-    state.orbitMix = 1.0f - step;
-    if ((dsp_spatial_process_orbit_inplace(&state, silence, 4) < 0) ||
-            (state.orbitStep >= 0.0f) || (state.orbitMix >= 1.0f)) {
-        fprintf(stderr, "DSP spatial orbit selftest: upper turn failed\n");
-        return -1;
-    }
-
-    memset(silence, 0, sizeof(silence));
-    dsp_spatial_reset(&state);
-    state.orbitMix = step;
-    state.orbitStep = -step;
-    if ((dsp_spatial_process_orbit_inplace(&state, silence, 4) < 0) ||
-            (state.orbitStep <= 0.0f) || (state.orbitMix <= 0.0f)) {
-        fprintf(stderr, "DSP spatial orbit selftest: lower turn failed\n");
-        return -1;
-    }
-
-    printf("DSP spatial orbit selftest PASS: 4-second triangular path turns smoothly\n");
-    return 0;
 }
 
 static int test_pair(const char *leftPath, const char *rightPath,
@@ -91,6 +41,8 @@ static int test_pair(const char *leftPath, const char *rightPath,
     size_t offset = 0u;
     size_t i;
     int maxError = 0;
+    int tailMaxError = 0;
+    size_t tailFrames = 0u;
     char error[ERROR_SIZE];
     int status = 1;
 
@@ -162,16 +114,16 @@ static int test_pair(const char *leftPath, const char *rightPath,
         if (error > maxError) {
             maxError = error;
         }
-        if (error > DSP_FFT_MAX_ERROR_LSB) {
+        if (error > DSP_FIR_MAX_ERROR_LSB) {
             fprintf(stderr,
-                    "DSP spatial FFT selftest FAIL at sample %zu: "
+                    "DSP spatial Q15 FIR selftest FAIL at sample %zu: "
                     "%d != %d (error %d LSB)\n",
                     i, actual[i], expected[i], error);
             goto leave;
         }
     }
 
-    if (!catalogTest) printf("DSP spatial FFT selftest PASS: %s + %s "
+    if (!catalogTest) printf("DSP spatial Q15 FIR selftest PASS: %s + %s "
             "(max error %d LSB)\n", leftPath, rightPath, maxError);
 
     /* Flush a finite input in variable short chunks against the FIR reference. */
@@ -189,85 +141,33 @@ static int test_pair(const char *leftPath, const char *rightPath,
             tailOffset += count;
         }
         for (i = 0; i < 1022; i++) {
-            if (abs((int)tailExpected[i] - tailActual[i]) > DSP_FFT_MAX_ERROR_LSB) {
+            int tailError = abs((int)tailExpected[i] - tailActual[i]);
+            if (tailError > tailMaxError) tailMaxError = tailError;
+            if (tailError > DSP_FIR_MAX_ERROR_LSB) {
                 fprintf(stderr, "DSP tail mismatch at direction %d sample %zu\n", direction, i);
                 goto leave;
             }
         }
+        tailFrames = tailOffset;
+    }
+    if (!catalogTest) {
+        printf("CONV_FIR direction=%d input_frames=%u output_frames=%zu "
+                "compared_samples=%zu tail_frames=%zu body_max_lsb=%d "
+                "tail_max_lsb=%d max_error_lsb=%d tolerance_lsb=%d "
+                "sample_rate=%u hrir_length=%u blocks=",
+                direction, TEST_INPUT_FRAMES,
+                offset + tailFrames, (offset + tailFrames) * 2u, tailFrames,
+                maxError, tailMaxError,
+                maxError > tailMaxError ? maxError : tailMaxError,
+                DSP_FIR_MAX_ERROR_LSB,
+                (unsigned int)DSP_SPATIAL_SAMPLE_RATE,
+                (unsigned int)DSP_SPATIAL_HRIR_LENGTH);
+        for (i = 0u; i < sizeof(chunks) / sizeof(chunks[0]); i++) {
+            printf("%s%zu", i == 0u ? "" : ",", chunks[i]);
+        }
+        printf("\n");
     }
 
-    if (direction == DSP_SPATIAL_DIRECTION_40E045) {
-        float mix = 0.0f;
-        float step = 1.0f /
-                (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
-
-        memcpy(actual, input, TEST_INPUT_FRAMES * 2u * sizeof(int16_t));
-        dsp_spatial_reset(&dspState);
-        chunkIndex = 0u;
-        offset = 0u;
-        while (offset < TEST_INPUT_FRAMES) {
-            size_t count = chunks[chunkIndex %
-                    (sizeof(chunks) / sizeof(chunks[0]))];
-            if (count > TEST_INPUT_FRAMES - offset) {
-                count = TEST_INPUT_FRAMES - offset;
-            }
-            if (dsp_spatial_process_orbit_inplace(&dspState,
-                        actual + (2u * offset), (int)count) < 0) {
-                fprintf(stderr, "DSP spatial orbit selftest: processing failed\n");
-                goto leave;
-            }
-            offset += count;
-            chunkIndex++;
-        }
-
-        maxError = 0;
-        for (i = 0u; i < TEST_INPUT_FRAMES; i++) {
-            int16_t measuredLeft = expected[2u * i];
-            int16_t measuredRight = expected[(2u * i) + 1u];
-            int16_t expectedLeft = orbit_reference_sample(measuredLeft,
-                    measuredRight, mix);
-            int16_t expectedRight = orbit_reference_sample(measuredRight,
-                    measuredLeft, mix);
-            int leftError = (int)actual[2u * i] - (int)expectedLeft;
-            int rightError = (int)actual[(2u * i) + 1u] -
-                    (int)expectedRight;
-
-            if (leftError < 0) {
-                leftError = -leftError;
-            }
-            if (rightError < 0) {
-                rightError = -rightError;
-            }
-            if (leftError > maxError) {
-                maxError = leftError;
-            }
-            if (rightError > maxError) {
-                maxError = rightError;
-            }
-            if ((leftError > DSP_ORBIT_MAX_ERROR_LSB) ||
-                    (rightError > DSP_ORBIT_MAX_ERROR_LSB)) {
-                fprintf(stderr,
-                        "DSP spatial orbit selftest FAIL at frame %zu: "
-                        "error L=%d R=%d LSB\n", i, leftError, rightError);
-                goto leave;
-            }
-
-            mix += step;
-            if (mix >= 1.0f) {
-                mix = 1.0f;
-                step = -1.0f /
-                        (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
-            }
-            else if (mix <= 0.0f) {
-                mix = 0.0f;
-                step = 1.0f /
-                        (float)DSP_SPATIAL_ORBIT_HALF_CYCLE_FRAMES;
-            }
-        }
-        printf("DSP spatial orbit selftest PASS: variable blocks "
-                "remain within %d LSB (max error %d LSB)\n",
-                DSP_ORBIT_MAX_ERROR_LSB, maxError);
-    }
     status = 0;
 
 leave:
@@ -447,7 +347,7 @@ static int test_saturation(const char *leftPath, const char *rightPath)
                     DSP_SPATIAL_DIRECTION_40E045) < 0) goto leave;
         for (n = 0; n < 1024; n++) {
             if (expected[n] == INT16_MAX || expected[n] == INT16_MIN) clipped++;
-            if (abs((int)actual[n] - expected[n]) > DSP_FFT_MAX_ERROR_LSB) goto leave;
+            if (abs((int)actual[n] - expected[n]) > DSP_FIR_MAX_ERROR_LSB) goto leave;
         }
     }
     if (!clipped) goto leave;
@@ -571,5 +471,5 @@ int main(int argc, char **argv)
         return 1;
     }
     if (test_saturation(argv[1], argv[2])) return 1;
-    return test_orbit_turnaround() == 0 ? 0 : 1;
+    return 0;
 }

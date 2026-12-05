@@ -1,6 +1,6 @@
 # DM8168 ARM Qt 环境配置与操作报告
 
-> 2026-11-01 整理更新：当前构建与部署按 [XFTP 更新编译打包说明书](空间处理与Qt更新编译打包说明书_XFTP.md) 操作；最新结果以 [构建与板端回传](evidence/arm-build-2026-11-01/README.md) 为准。用户已确认 ARM 构建、VNC 中文与波形显示及一次重连；HDMI/鼠标、长期运行、真实音频和显示/DSP 共存仍待验收。下文早期环境探测结果按历史阶段阅读。
+> 历史环境资料：下文保留 2026-11-01 的配置与排查过程，原始构建和板端回传文件已从当前源码仓库移除。构建、传输及显示配置见 [XFTP 操作说明书](空间处理与Qt更新编译打包说明书_XFTP.md)。
 
 日期：2026-10-31。适用工程：`ex04/frontend_arm/`；开发机：Ubuntu20 虚拟机；运行设备：DM8168 ARM Linux。
 
@@ -672,6 +672,6 @@ dmesg > "$LOGDIR/dmesg-after.txt"
 | ARM 构建、依赖与 ABI 验证 | 未执行 |
 | 板端 Qt/IPC、显示与 DSP 共存、音频验收 | 未执行 |
 
-已有验证记录见 [frontend_arm/VALIDATION.md](../frontend_arm/VALIDATION.md)：此前在本机 Ubuntu22.04 WSL 中通过了 C IPC 和模拟 host 停止测试，并做过脚本与静态语法检查；它既不是用户的 Ubuntu20 虚拟机，也不代表 Qt4/Qt5 完整构建或 DM8168 硬件测试已通过。
+历史验证记录已从当前源码仓库移除。此前在本机 Ubuntu22.04 WSL 中通过了 C IPC 和模拟 host 停止测试，并做过脚本与静态语法检查；这些本地测试与用户 Ubuntu20 虚拟机、Qt4/Qt5 完整构建及 DM8168 硬件验收分别记录。测试方法见 [ARM Qt 说明](../frontend_arm/README.md)。
 
 课程依据为 `PPT/` 中第 6 次课的 Qt4/Qt5 环境与运行、第 7 次课的基础 Qt 例程、第 8 次课的进程交互资料。本报告保留现有 SysLink；RPE、波形/频谱库及 GPU 图形栈不作为本次环境搭建的前置条件。

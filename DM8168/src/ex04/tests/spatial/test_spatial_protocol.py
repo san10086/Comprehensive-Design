@@ -158,6 +158,16 @@ int main(void) {
     assert(replies[7] == (APP_CMD_ALGO_CFG_FAILED | 2u));
 
     params = Module.audioAlgo.params;
+    {
+        const int retired[] = {2,4,5};
+        int i;
+        for (i=0; i<3; ++i) {
+            params.mode = (UInt32)retired[i];
+            assert(Server_handleAlgorithmMode(params.mode) < 0);
+            assert(AudioAlgo_setParams(&Module.audioAlgo, &params) < 0);
+        }
+    }
+    params = Module.audioAlgo.params;
     params.directionA = -1;
     assert(AudioAlgo_setParams(&Module.audioAlgo, &params) < 0);
     params.directionA = a;
@@ -228,7 +238,11 @@ class ProtocolTest(unittest.TestCase):
         path = self.directory / (name + ".c")
         binary = self.directory / name
         path.write_text(source)
-        subprocess.run([os.environ.get("CC", "gcc"), "-std=c99", "-D_DEFAULT_SOURCE",
+        # MinGW's COFF linker retains unresolved references in unused TI
+        # lifecycle functions despite --gc-sections. LTO removes those unused
+        # functions before linking; the exercised protocol code is unchanged.
+        compiler_flags = ["-flto"] if os.name == "nt" else []
+        subprocess.run([os.environ.get("CC", "gcc"), *compiler_flags, "-std=c99", "-D_DEFAULT_SOURCE",
                         "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
                         "-Wno-int-to-pointer-cast", "-O2", "-ffunction-sections", "-fdata-sections",
                         "-Wl,--gc-sections", "-pthread", "-I" + str(self.directory), "-I" + str(ROOT),

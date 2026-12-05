@@ -63,12 +63,11 @@ Int AudioAlgo_setParams(AudioAlgoContext *ctx, const AudioAlgoParams *params)
     if ((ctx == NULL) || (params == NULL)) {
         return (-1);
     }
-    if (params->mode > APP_ALGO_MODE_MAX) {
+    if (!APP_ALGO_MODE_IS_VALID(params->mode) || params->mode>APP_ALGO_MODE_DUAL) {
         return (-1);
     }
     if (((params->mode == AUDIO_ALGO_MODE_SPATIAL_40E045) ||
          (params->mode == AUDIO_ALGO_MODE_SPATIAL_60E250) ||
-         (params->mode == AUDIO_ALGO_MODE_ORBIT) ||
          (params->mode == AUDIO_ALGO_MODE_DUAL_60_40) ||
          (params->mode == AUDIO_ALGO_MODE_SPATIAL) ||
          (params->mode == AUDIO_ALGO_MODE_DUAL)) &&
@@ -193,15 +192,6 @@ Int AudioAlgo_process(AudioAlgoContext *ctx, AudioAlgoFrame *frame)
             status = dsp_spatial_process_inplace(&ctx->spatialState,
                     frame->outputPcm, (int)frame->frameCount,
                     DSP_SPATIAL_DIRECTION_60E250);
-        }
-    }
-    else if (algorithmMode == AUDIO_ALGO_MODE_ORBIT) {
-        if (frame->sampleRate != DSP_SPATIAL_SAMPLE_RATE) {
-            status = -1;
-        }
-        else {
-            status = dsp_spatial_process_orbit_inplace(&ctx->spatialState,
-                    frame->outputPcm, (int)frame->frameCount);
         }
     }
     else if (algorithmMode == AUDIO_ALGO_MODE_DUAL_60_40) {
