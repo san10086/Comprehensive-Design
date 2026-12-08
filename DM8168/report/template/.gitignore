@@ -1,0 +1,44 @@
+# LaTeX auxiliary files
+*.aux
+*.bbl
+*.fls
+*.blg
+*.fdb_latexmk
+*.glo
+*.gls
+*.glg
+*.acn
+*.acr
+*.alg
+*.ist
+*.toc
+*.out
+*.log
+*.xdv
+*.synctex.gz
+*.synctex(busy)
+*.lot
+*.lof
+*.lol
+*.loa
+*.loe
+*.nav
+*.snm
+*.vrb
+*.bcf
+*.run.xml
+
+# Generated reports; keep example.pdf and PDF figures
+/course-report.pdf
+/main.pdf
+/main_multifile.pdf
+/build/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

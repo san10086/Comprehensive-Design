@@ -1,0 +1,9 @@
+\begin{englishabstract}
+Our team designed and implemented a spatial audio system on the DM8168 ARM/DSP platform for a course project. The system integrates audio capture, rendering, playback and graphical interaction. A layered architecture connects Qt, an ARM real-time engine, RPE and the C674x DSP. The ARM handles audio devices, files, scheduling and control, while the DSP maintains the rendering state.
+
+The renderer uses 512-tap binaural FIR filters and 710 measured directions from the MIT KEMAR dataset. A Q15 implementation uses C674x MPY2 instructions, with rounding and saturation applied after source mixing. Extensions provide relative distance, early reflections, stereo reverberation and several planar and fixed three-dimensional trajectories. A four-slot bounded queue and separate control and waveform channels coordinate audio processing and interaction. The graphical interface uses an independent receiver, a compact sweep display and incremental painting.
+
+We investigated channel mapping, legacy ALSA buffering and draining, low-memory process startup and SDK integration through staged experiments. Local regression tests of the integrated Q15 path achieved zero-LSB error against independent integer references; room-rendering comparisons showed a maximum error of one LSB. In a 600-second fixed-direction board baseline recorded before Q15 integration, all 25,835 captured blocks were processed and written, with no dropped blocks or capture/playback xruns. This report presents the design choices, implementation details, fault-isolation methods and experimental findings developed throughout the project.
+
+\englishkeyword{DM8168, Heterogeneous Multicore, Spatial Audio, Q15 FIR, Real-Time Engine, Qt}
+\end{englishabstract}

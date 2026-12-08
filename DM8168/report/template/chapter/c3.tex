@@ -1,0 +1,134 @@
+\chapter{空间音频算法设计与 DSP 实现}
+\label{chap:algorithm}
+
+\section{双耳渲染模型与方向数据}
+头相关传递函数描述声波从给定位置传播到左右耳时形成的方向相关变化，其时域形式为头相关脉冲响应（HRIR）。本组使用 MIT KEMAR 数据，将单个输入声源分别与左右耳响应卷积，生成双耳输出。该公开测量数据采用44.1 kHz采样，包含710个位置，仰角范围为$-40^\circ$至$90^\circ$\citing{mit_kemar}。
+
+设方向为$d$，左右耳响应分别为$h_{d,L}[k]$和$h_{d,R}[k]$，长度$M=512$。单声源的渲染关系为
+\begin{equation}
+y_e[n]=\sum_{k=0}^{M-1}x[n-k]h_{d,e}[k],\qquad e\in\{L,R\}.
+\label{eq:binaural}
+\end{equation}
+双耳之间的时间、幅度和频谱差异共同参与方向感知。图\ref{fig:hrir}显示项目实际使用的一对响应，其不同的到达结构和衰减形态进入同一个双耳计算流程。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{hrir-pair.pdf}
+\caption{MIT KEMAR 40e045方向的左右耳 HRIR；由项目原始 PCM16 数据绘制}
+\label{fig:hrir}
+\end{figure}
+
+为使数据与接口保持一致，我们编写生成工具，读取成对 HRIR，检查采样率、通道数、样本位宽、512点长度和左右配对关系，再生成方向目录及测试所需系数。方位约定为前方$0^\circ$、右侧$90^\circ$、后方$180^\circ$、左侧$270^\circ$；方向码采用
+\begin{equation}
+c=360(\mathrm{elevation}+90)+\mathrm{azimuth}.
+\end{equation}
+方向码还需命中有效目录，因为不同仰角的实际测量方位间隔不同。静态方向选择直接使用有效测量点，界面和命令行共享这一检查。
+
+\section{分块 FIR、输入历史与尾音}
+流式卷积将连续输入划分为音频块，但式\ref{eq:binaural}仍依赖前一块的数据。每次处理前，我们把当前输入追加到持久历史缓冲；计算完成后保留后续输出所需的历史窗口。算法在数学上需要前511个样本，当前实现按512样本历史区组织地址，使内核能够从连续窗口读取数据。
+
+我们在写回交织输出前先保存当前块的输入。单源保存下混结果，双源分别保存输入 L/R。这样原地处理时，前面已经写出的左右耳样本不会覆盖后续卷积仍需使用的源数据。处理短块时，历史移动以实际帧数为准，块长变化也不会改变输入序列的含义。
+
+有限输入的线性 FIR 卷积长度为$N+M-1$。因此，普通离线空间模式在输入结束后继续送入511帧零输入，输出完整尾音。实时普通模式则在停止时排空已经接受的音频块；房间与运动模式采用各自的淡出和尾部规则。我们在文件长度检查和停止流程中分别实现这些行为。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm]
+\node[block,text width=32mm] (history) {跨块历史\\与当前输入拼接};
+\node[block,text width=32mm,right=of history] (fir) {左右耳 FIR\\宽位累加};
+\node[block,text width=32mm,right=of fir] (quant) {合成与量化\\PCM16 输出};
+\node[block,text width=32mm,below=of fir] (keep) {按实际帧数\\保留历史窗口};
+\draw[flow] (history)--(fir);
+\draw[flow] (fir)--(quant);
+\draw[flow] (fir)--(keep);
+\draw[flow] (keep.west)-|(history.south);
+\end{tikzpicture}
+\caption{有状态分块 FIR 的数据组织}
+\label{fig:fir-state}
+\end{figure}
+
+\section{Q15 定点路径与 C674x 优化}
+HRIR 系数以有符号16位整数保存，计算时将其解释为 Q15 系数，即以15位表示小数部分，实际系数值为整数值除以$2^{15}$。设 PCM 输入整数为$x_q$、系数整数为$h_q$，每耳宽位累加结果为$S_e=\sum x_qh_{q,e}$。我们统一采用正负对称、半值远离零的舍入方式：
+\begin{equation}
+Q_s(S)=\operatorname{sat}_{16}\left[
+\operatorname{sgn}(S)\left\lfloor\frac{|S|+2^{s-1}}{2^s}\right\rfloor
+\right].
+\label{eq:quantize}
+\end{equation}
+单源使用$s=15$。这一规则同时用于生产内核和独立参考的输出定义，便于将系数顺序、累加和饱和问题与一般浮点偏差分开。
+
+C674x 路径将系数反序，使输入和系数都能够沿地址递增方向读取。每次处理四个抽头，使用\src{_mpy2ll}取得打包16位乘积，并为每耳设置四条独立累加链。每条链累加128项，使用40位累加类型；各链最后转换为64位并合并。最坏情况下，单个16位乘积为$2^{30}$，128项和为$2^{37}$，在40位有符号累加范围内；完整512项和及双源和由64位结果容纳。
+
+输入窗口允许半字对齐，系数加载要求字对齐，内核通过相应的读指令和对齐约束表达这些条件。我们把数据布局、数值上界和指令选择共同落实到循环结构。发布检查还读取实际 release 汇编中的 MPY2 指令及 DSP map 中的算法符号，使优化路径与交付产物对应。
+
+\section{单声源与双声源合成}
+单声源模式使用
+\begin{equation}
+x[n]=\operatorname{trunc}_0\!\left(\frac{L_{\mathrm{in}}[n]+R_{\mathrm{in}}[n]}{2}\right),
+\end{equation}
+其中$\operatorname{trunc}_0$表示整数除法向零截断。求和先扩展位宽，避免16位加法溢出。双声源模式则令$x_A=L_{\mathrm{in}}$、$x_B=R_{\mathrm{in}}$，为两源分别保留方向系数与输入历史。
+
+两源到同一耳的宽位卷积结果在量化前相加，分别赋予0.5权重：
+\begin{equation}
+y_e[n]=Q_{16}\bigl(S_{A,e}[n]+S_{B,e}[n]\bigr).
+\label{eq:dual-mix}
+\end{equation}
+若先对每个源饱和，再混合，两个较大但符号相反的分量会在合成前丢失信息。统一在末端舍入和饱和，能够保留抵消关系和混合余量。我们使用全幅同号和两路抵消等输入专门检查这一点。
+
+\section{相对距离与房间感}
+我们将房间渲染组织为直达声、早期反射和共享立体声混响三条支路。每个声源的 HRIR 输出先保留为未饱和浮点值，再进行距离滤波和增益处理；三条支路合成后统一量化。这个安排复用 Q15 FIR 内核，同时避免中间 PCM16 量化压缩后续动态范围。
+
+相对距离$d$取1.0至8.0。直达声增益使用$1/d$，湿声发送使用$1/\sqrt d$，使距离增大时直达声衰减更快，直达与混响比例随之变化。低通截止频率从18 kHz逐渐降至6 kHz，用于表现远处高频减弱。距离参数在2205帧、即50 ms内平滑，减少快速改参带来的突变。
+
+早期反射采用每源六路延迟与交替左右偏置。后混响参考低通反馈梳状滤波和全通扩散结构\citing{smith_reverb}，本组为每耳配置四个反馈梳状滤波器与两个真正全通滤波器。两耳使用不同延迟，双源共用后混响，以控制状态规模。梳状滤波器按目标衰减时间设置反馈系数：
+\begin{equation}
+g_N=10^{-3N/(f_sT_{60})},
+\end{equation}
+其中$N$为延迟样本数，$T_{60}$为低频衰减目标。低通反馈还会改变整体频带的实际衰减特性，因此我们通过独立衰减实验检查预设。
+
+\begin{table}[htbp]
+\centering\small
+\caption{房间预设的主要设计参数}
+\label{tab:room-presets}
+\begin{tabularx}{\textwidth}{p{19mm}Yp{28mm}p{23mm}}
+\toprule
+预设 & 早反射延迟 / ms & 早反射 / 后混响增益 & 低频$T_{60}$目标\\
+\midrule
+干声 & 关闭 & 0 / 0 & 无\\
+小房间 & 7、11、17、23、31、43 & 0.18 / 0.15 & 0.45 s\\
+大厅 & 19、29、41、53、71、89 & 0.25 / 0.30 & 1.50 s\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+房间切换时，湿声先用50 ms淡出，清空旧湿声状态，再用50 ms淡入新预设，直达声保持连续。离线房间尾部以连续8820帧输出不超过$\pm1$ LSB为静音判据，并设置最大尾长。该模型用于相对远近和环境感表达，距离采用项目相对单位，反射采用参数化近似。
+
+\section{轨迹几何与连续运动渲染}
+我们采用右为$x$、前为$y$、上为$z$的坐标系。DSP 根据实际处理的音频帧推进相位，周期$T$对应相位增量$2\pi/(Tf_s)$。由轨迹位置计算方位、仰角和距离：
+\begin{equation}
+\alpha=\operatorname{atan2}(x,y),\quad
+\beta=\operatorname{atan2}\!\left(z,\sqrt{x^2+y^2}\right),\quad
+d=\sqrt{x^2+y^2+z^2}.
+\end{equation}
+采用音频帧而非 GUI 定时器推进时间，使同一输入按不同块长处理时仍具有相同的运动进度。
+
+水平圆周可加入后向偏心：$x=R\sin\theta$、$y=R\cos\theta-E$。约束$R-E\geq1$且$R+E\leq8$，使轨迹位于有效距离范围。横穿与径向往返使用余弦变化，在端点平滑减速。固定三维轨迹分别采用
+\begin{align}
+\text{斜圈：}\quad &(x,y,z)=(2\sin\theta,\;2\cos40^\circ\cos\theta,\;2\sin40^\circ\cos\theta),\\
+\text{面前竖圈：}\quad &(x,y,z)=(2\sin\theta,\;3,\;2\cos\theta).
+\end{align}
+面前竖圈始终位于前方，距离恒为$\sqrt{13}$；斜圈距离恒为2。二者改变方向但不引入额外距离起伏，便于分离试听变量。
+
+初始化时，ARM 为水平运动准备72个节点，并为两条三维轨迹各准备24个节点，共120组双耳 HRIR。三维节点在相邻仰角环和方位点之间进行系数插值。运行中，DSP 混合相邻节点的滤波输出，水平库衔接$355^\circ/0^\circ$方位接缝，三维库衔接$345^\circ/0^\circ$轨迹相位接缝。稳态计算两组双耳 FIR，跨轨迹库切换时增加旧实际响应，用50 ms交叉淡化衔接。
+
+暂停运动冻结当前位置并继续处理音频；继续时从冻结位置推进。重新开始回到轨迹起点，通过位置或滤波器过渡衔接，同时保存输入及房间历史。这样，轨迹操作与音频启停形成了不同且可理解的交互语义。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{motion-trajectories.pdf}
+\caption{圆周、偏心与两条固定三维轨迹的几何关系；坐标单位为项目相对尺度}
+\label{fig:trajectories}
+\end{figure}
+
+\section{本章小结}
+本组从成对 HRIR 与分块卷积出发，将输入历史、定点量化和 C674x 指令优化组织为统一内核，再在未饱和输出上扩展距离、房间和运动。各扩展围绕状态连续性设计，使方向变化、参数平滑与音频流保持一致，也为后续分块、边界和参考测试提供了明确目标。
