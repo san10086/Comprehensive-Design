@@ -1,0 +1,36 @@
+% 课程报告元信息与公共排版。
+\newcommand{\reporttitle}{基于 DM8168 ARM/DSP 异构平台的\\实时空间音频系统设计、实现与验证}
+\newcommand{\reportgroup}{第63组}
+\newcommand{\reportdate}{2026年12月}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\definecolor{reportblue}{RGB}{33,69,104}
+\definecolor{reportlight}{RGB}{238,244,249}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\src}[1]{\nolinkurl{#1}}
+\newcommand{\reportheader}{%
+  \fancyhf{}%
+  \fancyhead[CE]{\small 第63组\quad 实时空间音频系统课程报告}%
+  \fancyhead[CO]{\small\nouppercase{\leftmark}}%
+  \fancyfoot[C]{\small\thepage}%
+  \pagestyle{fancy}%
+}
+% 课程报告连续分页，使用章节真实名称与课程页眉。
+\let\cleardoublepage\clearpage
+\noforceblankpage
+\IfFontExistsTF{SimSun}{\setCJKmonofont{SimSun}}{}
+\tikzset{
+  block/.style={draw=reportblue,fill=reportlight,rounded corners=2pt,
+    align=center,minimum height=12mm,text width=28mm,font=\small},
+  flow/.style={-{Stealth[length=2mm]},thick,draw=reportblue},
+  note/.style={font=\footnotesize,align=center,fill=white,inner sep=2pt}
+}
+\renewcommand{\figurename}{图}
+\renewcommand{\tablename}{表}
+\setcounter{tocdepth}{1}
+\setcounter{secnumdepth}{2}
+\setlength{\emergencystretch}{2em}
+\hypersetup{pdftitle={基于DM8168 ARM/DSP异构平台的实时空间音频系统设计、实现与验证},
+  pdfauthor={第63组},pdfsubject={课程工作报告},bookmarksdepth=2}

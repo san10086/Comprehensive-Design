@@ -1,0 +1,67 @@
+\appendix
+\renewcommand{\thechapter}{附录\Alph{chapter}}
+\renewcommand{\thesection}{\Alph{chapter}.\arabic{section}}
+\chapter{运行入口与实验材料索引}
+\label{app:evidence}
+
+\section{主要软件入口}
+本组将系统运行入口统一到成套 release 目录。完整业务构建使用\src{tools/rpe/build_full.sh}，生成 ARM、DSP 和 Qt 配套产物；\src{tools/rpe/stage_release.py}与安装工具维护来源及文件清单。板端工作目录固定为\src{/home/root/ex04_syslink_dsp/release}。
+
+板端依次执行文件校验、引擎参数检查和 GUI 启动：
+\begin{Verbatim}[fontsize=\small,frame=single]
+cd /home/root/ex04_syslink_dsp/release
+sh checksums.sh check
+./app_host_rpe engine --check
+/etc/init.d/matrix-gui-e stop
+./run-qt5.sh --display hdmi
+\end{Verbatim}
+界面提供文件、实时和录音任务。实时处理使用 P2 输入、P4 耳机输出，系统混音器恢复已验证状态；输入映射由 ARM 入口校正。文件试听使用 WAV 输入，数值检查使用对应算法的完整输出和独立参考。
+
+\section{关键接口与状态}
+\begin{longtable}{p{32mm}p{104mm}}
+\caption{关键配置及接口约定}\label{tab:interfaces}\\
+\toprule
+接口 & 约定\\
+\midrule
+\endfirsthead
+\toprule 接口 & 约定\\\midrule
+\endhead
+\bottomrule\endfoot
+音频格式 & 44100 Hz，双声道交织 PCM16 小端，常规块1024帧、4096字节。\\
+空间方向 & 前0$^\circ$、右90$^\circ$、后180$^\circ$、左270$^\circ$；静态方向命中710项有效目录。\\
+RPE 配置 & v5，\src{RpeSpatialConfig}为4204字节；检查 magic、版本、长度和校验和。\\
+运动节点 & 120组双耳512抽头 HRIR，\src{RpeMotionBank}为245780字节；初始化下发。\\
+控制与波形 & envelope v1；AF\_UNIX 独立数据报通道；会话、请求编号和块序号关联操作。\\
+配置确认 & \src{applied_sequence}标识首先采用配置的采集块；界面分别显示目标和已应用参数。\\
+连续性 & \src{epoch}随丢块或采集 xrun 变化；下一个接受块重置相关历史。\\
+停止 & 协作停止、已接受块排空、必要淡出、ALSA drain、RPE 关闭、固件停止。\\
+\end{longtable}
+
+\section{实验材料索引}
+以下路径以项目根目录为起点。数值表、时序统计和故障分析可以沿这些记录定位到原始数据与日志。
+
+\begin{description}[style=nextline,leftmargin=1em,labelindent=0pt]
+\item[E01：Q15 主项目回归]
+\src{docs/evidence/q15-main-2026-12-03/README.md}。记录单/双源、外部系数、完整方向库和量化检查。
+\item[E02：房间独立参考与衰减]
+\src{docs/evidence/room-2026-12-03/README.md}及\src{numerical-report.json}。记录参考误差、分块一致性及低频衰减。
+\item[E03：固定三维运动]
+\src{docs/evidence/motion3d-2026-12-04/README.md}。记录真实 HRIR、120节点、关键几何与状态转换。
+\item[E04：板端600秒与重复启停]
+\src{docs/evidence/rpe-pcm-flow-2026-12-01/}中的\src{stable01-analysis.json}、\src{cycles01-analysis.json}和\src{signals01-analysis.json}，配套保留回传原文及其哈希。
+\item[E05：控制与慢波形接收]
+同 E04 目录中的\src{control01-analysis.json}和\src{wave01-analysis.json}，记录切换、连续性、丢弃和 xrun。
+\item[E06：Qt 扫屏专项]
+\src{docs/evidence/task3-hdmi-2026-12-03/ui-sync8-local/}中的\src{performance.json}、\src{ui-tests.txt}和\src{verification.json}。
+\item[E07：左右映射]
+\src{docs/evidence/stereo-map-2026-12-03/README.md}，及\src{docs/new/}中的《P2\_P4左右映射校正》。
+\item[E08：低内存故障]
+\src{docs/evidence/qt-oom-2026-12-04/kernel-user-return.log}，及\src{docs/new/}中的《Qt低内存启动与OOM修复》。
+\item[E09：整机功能验收]
+\src{README.md}和\src{docs/new/}中的《最终演示架构与任务》，记录2026年12月5日当前源码的功能验收确认与完成内容。
+\end{description}
+
+\section{图表生成与复现}
+本报告的 HRIR 图从项目原始 WAV 读取，运动图由第三章轨迹公式生成，板端时间图从 E04 统计文件读取。图表脚本\src{build_figures.py}同时保存输入文件的 SHA256 和绘图所用数值。界面图选取 E06 的真实 WAV 桌面回放截图，图注标明实验场景。
+
+文档入口为\src{main.tex}，章节位于\src{chapter/}。修改后执行\src{python build_report.py}可重新生成图表和 PDF。算法和板端实验通过各自的测试入口复现，报告构建只读取既有数据。
