@@ -30,8 +30,11 @@ public:
     qint64 retainedFrames(int stream) const;
     bool autoScale() const { return autoScale_; }
     double axisLimit() const { return axisLimit_ / 32768.0; }
+    double axisLimit(int stream) const { return groupAxis_[stream]/32768.0; }
+    double outputMagnification() const { return groupAxis_[0]/groupAxis_[1]; }
     quint64 renderCacheBytes() const;
 public slots:
+    void setLevelDifference(double value, bool valid);
     void appendChunk(const PcmChunk &chunk);
     void zoomIn();
     void zoomOut();
@@ -85,9 +88,16 @@ private:
     quint64 session_;
     bool paused_, dragging_;
     double start_, duration_, cursor_, pressStart_;
+    double levelDifference_;
+    bool levelDifferenceValid_;
     QPoint pressPoint_;
     bool moved_;
     bool autoScale_, scaleInitialized_, frameDirty_, dataDirty_;
+    double groupAxis_[2];
+    bool groupReady_[2];
+    qint64 shrinkSince_[2];
+    void applyGroupScale(int group,int peak,qint64 now);
+    void drawMagnification(QPainter &p);
     double axisLimit_, averageRenderUs_;
     double renderedStart_, renderedDuration_;
     bool preparedFrame_;
@@ -123,6 +133,9 @@ private:
     void updateScale();
     void updateOverlay(double oldPosition, double newPosition);
     QRect plotRect() const;
+    int gutterCenter(bool right) const;
+    QRect differenceBarRect() const;
+    void drawLevelDifference(QPainter &p);
     bool hasLive() const;
     double endTime() const;
     void zoom(double factor, double anchor);

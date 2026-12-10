@@ -128,12 +128,6 @@ int rpe_spatial_process(RpeSpatial *self, const void *input, void *output,
         for (i = 0; i < frames; ++i) {
             int16_t tmp = pcm[2*i]; pcm[2*i] = pcm[2*i+1]; pcm[2*i+1] = tmp;
         }
-    } else if (mode == APP_ALGO_MODE_SPEED2) {
-        int produced = (frames + 1) / 2;
-        for (i = 0; i < produced; ++i) {
-            pcm[2*i] = pcm[4*i]; pcm[2*i+1] = pcm[4*i+1];
-        }
-        memset(pcm + 2*produced, 0, (size_t)(frames-produced)*4);
     } else if (mode != APP_ALGO_MODE_PASSTHROUGH) {
         return -1;
     }

@@ -47,7 +47,7 @@ help:
 	@$(ECHO) "app_host DSP smoke    # SysLink smoke test"
 	@$(ECHO) "app_host DSP audio 5 [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]  # threaded ALSA -> DSP -> playback, optionally save DSP output"
 	@$(ECHO) "app_host DSP record output.wav 5  # ALSA capture -> WAV"
-	@$(ECHO) "app_host DSP file input.wav [output.wav] [passthrough|swap|speed2|spatial40|spatial60|dual4060]  # WAV file -> DSP -> playback"
+	@$(ECHO) "app_host DSP file input.wav [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]  # WAV file -> DSP -> playback"
 
 install:
 	@$(ECHO) "#"

@@ -45,6 +45,17 @@ class EngineTest(unittest.TestCase):
             self.assertIn('MOCK_CLEANUP_OK',p.stdout)
             self.assertIn('MOCK_IO_CLOSED',p.stdout)
         return p,replies,waves,finals[-1] if finals else None
+    def test_full_output_energy_is_independent_of_wave_tap(self):
+        _,replies,waves,final=self.run_engine('1 hello\n50 2 watch /tmp/level-tap\n750 3 status\n850 4 stop\n',
+            EX04_ENGINE_LEVEL_IMPULSES=1)
+        self.assertTrue(waves)
+        self.assertTrue(all(all(value==0 for value in row['pcm']) for row in waves))
+        self.assertGreater(final['level_frames'],0)
+        self.assertGreater(final['level_energy_l'],0)
+        self.assertEqual(final['level_energy_r'],4*final['level_energy_l'])
+        self.assertGreater(final['processed_frames'],final['level_frames'])
+        self.assertLessEqual(final['level_frames'],11025+1023)
+
     def test_fixed_three_dimensional_control_and_arguments(self):
         script=('1 hello\n'
                 '100 2 set-motion 0 4 12000 80 40 15 10 60 180 0 0 0 35\n'

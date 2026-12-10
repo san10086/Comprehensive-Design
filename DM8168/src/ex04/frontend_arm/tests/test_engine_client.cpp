@@ -36,14 +36,30 @@ private slots:
         QVERIFY(!p.parse(QByteArray(4096, 'x')));
         QByteArray nul("{\"v\":1}"); nul.append('\0'); QVERIFY(!p.parse(nul));
     }
+    void runtimeSnapshotComesFromAcknowledgedControlPacket()
+    {
+        EngineClient c;c.running_=true;c.remoteSession_="runtime-session";
+        QSignalSpy snapshots(&c,SIGNAL(runtimeStatus(RuntimeStatus)));
+        c.pending_="status";c.pendingId_=1;
+        c.control("{\"v\":1,\"session\":\"runtime-session\",\"id\":1,\"ok\":true,\"event\":\"status\",\"state\":\"running\",\"mode\":0,\"elapsed_us\":1000000,\"process_total_us\":300000,\"processed_frames\":44100,\"dropped\":2,\"over_budget\":3,\"capture_xruns\":4,\"playback_xruns\":5,\"level_energy_l\":400,\"level_energy_r\":100,\"level_frames\":11025}");
+        QCOMPARE(snapshots.size(),1);RuntimeStatus s=qvariant_cast<RuntimeStatus>(snapshots.last().first());
+        QVERIFY(s.running&&s.countersValid&&s.levelValid&&!s.motionValid);QCOMPARE(s.frames,quint64(44100));QCOMPARE(s.dropped,quint64(2));QCOMPARE(s.energyLeft,quint64(400));
+        c.pending_="status";c.pendingId_=2;
+        c.control("{\"v\":1,\"session\":\"runtime-session\",\"id\":2,\"ok\":true,\"event\":\"status\",\"state\":\"running\",\"mode\":0}");
+        QCOMPARE(snapshots.size(),2);s=qvariant_cast<RuntimeStatus>(snapshots.last().first());QVERIFY(!s.countersValid&&!s.levelValid);
+        c.pending_="status";c.pendingId_=3;
+        c.control("{\"v\":1,\"session\":\"stale-session\",\"id\":3,\"ok\":true,\"event\":\"status\",\"state\":\"running\",\"mode\":0}");
+        QCOMPARE(snapshots.size(),2);
+    }
     void engineArguments()
     {
         RunRequest r; r.mode = "audio"; r.algorithm = "spatial"; r.direction = SoundDirection(40,45);
-        QCOMPARE(r.engineConfiguration(), QString("10 46845 -1"));
+        QCOMPARE(r.engineConfiguration(), QString("12 46845 -1 1 10 10"));
         QCOMPARE(r.rpeArguments("/tmp/example"), QStringList() << "DSP" << "engine" << "--socket" << "/tmp/example"
-                 << "--seconds" << "5" << "--mode" << "10" << "--a" << "46845");
+                 << "--seconds" << "5" << "--mode" << "12" << "--a" << "46845"
+                 << "--room" << "1" << "--distance-a" << "10" << "--distance-b" << "10");
         r.algorithm = "dual"; r.sourceA = SoundDirection(40,45); r.sourceB = SoundDirection(60,250);
-        QCOMPARE(r.engineConfiguration(), QString("11 46845 54250"));
+        QCOMPARE(r.engineConfiguration(), QString("13 46845 54250 1 10 10"));
         r.algorithm = "orbit"; QVERIFY(!r.validate().isEmpty());
         r.algorithm = "speed2"; QVERIFY(!r.validate().isEmpty());
         r.mode = "file"; r.inputWav = "space ; $(literal).wav";
@@ -94,7 +110,7 @@ private slots:
     void latestRoomConfigurationAndAcknowledgement()
     {
         EngineClient c; c.running_=true; c.remoteSession_="room-session"; c.pending_="status";
-        RunRequest r; r.mode="audio"; r.algorithm="room-dual";
+        RunRequest r; r.mode="audio"; r.algorithm="dual";
         r.distanceA=20; QVERIFY(c.configure(r));
         r.distanceA=80; r.roomPreset=2; QVERIFY(c.configure(r));
         QCOMPARE(c.queuedConfiguration_,QByteArray("set-room 13 32670 32490 2 80 10"));

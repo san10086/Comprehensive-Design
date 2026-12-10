@@ -31,7 +31,7 @@ int main(int argc, char **argv)
 #endif
     MainWindow window;
     if (app.arguments().contains("--windowed")) {
-        window.resize(800, 480);
+        window.resize(1120, 724);
         window.show();
     } else
         window.showFullScreen();

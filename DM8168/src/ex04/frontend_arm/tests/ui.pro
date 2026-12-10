@@ -21,3 +21,8 @@ win32 {
     SOURCES -= ../app/IpcSession.cpp
     SOURCES += ipc_unavailable.cpp
 }
+
+SOURCES += ../app/SpatialField.cpp ../app/ConsoleMeters.cpp
+SOURCES += ../app/ParameterSlider.cpp
+HEADERS += ../app/ParameterSlider.h
+HEADERS += ../app/SpatialField.h ../app/ConsoleMeters.h ../app/RuntimeStatus.h

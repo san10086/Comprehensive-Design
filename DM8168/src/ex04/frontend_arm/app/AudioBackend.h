@@ -1,6 +1,7 @@
 #ifndef EX04_AUDIO_BACKEND_H
 #define EX04_AUDIO_BACKEND_H
 #include "PipelineRunner.h"
+#include "RuntimeStatus.h"
 #include <QVector>
 #include <QMetaType>
 // Transport-neutral interleaved PCM16. Frame indices are per stream and per run.
@@ -53,6 +54,7 @@ signals:
     void configurationApplied(const QString &configuration);
     void configurationRejected(const QString &reason);
     void motionStatus(const QString &status);
+    void runtimeStatus(const RuntimeStatus &status);
 private slots:
     void completed(bool success, const QString &summary);
     void controlFailed();

@@ -10,10 +10,11 @@
 | 修改、回归、音频保管与小组 Git | [维护与测试](维护与测试.md) |
 | 当前源码打包、构建、安装和板端启动 | [Xftp 操作说明书](空间处理与Qt更新编译打包说明书_XFTP.md) |
 | 当前架构与已完成任务 | [架构说明](new/最终演示架构与任务.md) |
+| 控制台布局、动态操作、真实统计及历史报告 | [控制台合并与交互](new/控制台合并与交互说明.md) |
 | Qt 界面、进程和测试 | [ARM Qt](../frontend_arm/README.md)、[验收状态](../frontend_arm/VALIDATION.md) |
 | 实时引擎控制与波形 | [控制协议](../host/engine/PROTOCOL.md)、[引擎使用](new/任务二_实时音频引擎部署与测试.md) |
 | RPE 文件渲染 | [离线渲染](new/任务一_RPE离线渲染实施与验收.md) |
-| 单／双声源距离与房间感 | [算法说明](new/距离与房间感模拟_实现与验收.md)、[房间协议](../host/engine/ROOM_PROTOCOL.md) |
+| 单／双声源空间定位（含距离与房间） | [算法说明](new/距离与房间感模拟_实现与验收.md)、[房间协议](../host/engine/ROOM_PROTOCOL.md) |
 | 单声源运动与偏心 | [运动说明](new/单声源运动_实现与板端Qt验收.md)、[偏心圆周](new/偏心圆周_实现与部署.md)、[运动协议](../host/engine/MOTION_PROTOCOL.md) |
 | 固定三维圆周 | [几何与渲染](new/固定三维圆周_实现与部署.md) |
 | Q15 FIR | [实现说明](new/C674x_Q15_FIR集成与部署.md)、[空间回归](../tests/spatial/README.md) |

@@ -32,10 +32,8 @@ QStringList RunRequest::algorithms(const QString &mode)
     if (mode == "record")
         return result;
     result << "passthrough" << "swap";
-    if (mode == "smoke" || mode == "file")
-        result << "speed2";
     if (mode == "file" || mode == "audio")
-        result << "spatial" << "dual" << "room" << "room-dual" << "motion";
+        result << "spatial" << "dual" << "motion";
     return result;
 }
 
@@ -57,7 +55,7 @@ QString RunRequest::validate(bool requirePaths) const
         return QString::fromUtf8("房间预设或相对距离无效（1.0～8.0）。");
     if(isMotion() && !motion_valid(&motion))
         return QString::fromUtf8("运动参数无效：距离需在 1～8；圆周半径减偏心量需≥1、两者之和需≤8；横穿端点需在范围内；周期需为 4～60 秒。");
-    if (mode != "record" && (algorithm == "spatial" || algorithm == "room") && !direction.isValid())
+    if (mode != "record" && algorithm == "spatial" && !direction.isValid())
         return QString::fromUtf8("请选择有效的声源方向");
     if (mode != "record" && isDual() &&
             (!sourceA.isValid() || !sourceB.isValid()))
@@ -75,8 +73,9 @@ QStringList RunRequest::arguments() const
     if (mode != "smoke" && !outputWav.isEmpty()) args << "--output" << outputWav;
     if (mode == "audio" || mode == "record") args << "--seconds" << QString::number(seconds);
     if (mode != "record") {
-        args << "--algo" << algorithm;
-        if (algorithm == "spatial" || algorithm == "room")
+        args << "--algo" << (algorithm == "spatial" ? "room" : algorithm == "dual" ? "room-dual" : algorithm);
+        // Unified spatial choices use the distance/room renderer on the backend.
+        if (algorithm == "spatial")
             args << "--elevation" << QString::number(direction.elevation)
                  << "--azimuth" << QString::number(direction.azimuth);
         else if (isDual())
@@ -103,10 +102,10 @@ QString RunRequest::engineConfiguration() const
         .arg(motion.clockwise).arg(motion.paused).arg(motion.restart).arg(motion.eccentricity);
     int value = 0, a = -1, b = -1;
     if (algorithm == "swap") value = 1;
-    else if (algorithm == "spatial" || algorithm == "room") {
-        value = isRoom() ? 12 : 10; a = HRIR_DIRECTION_CODE(direction.elevation, direction.azimuth);
+    else if (algorithm == "spatial") {
+        value = 12; a = HRIR_DIRECTION_CODE(direction.elevation, direction.azimuth);
     } else if (isDual()) {
-        value = isRoom() ? 13 : 11; a = HRIR_DIRECTION_CODE(sourceA.elevation, sourceA.azimuth);
+        value = 13; a = HRIR_DIRECTION_CODE(sourceA.elevation, sourceA.azimuth);
         b = HRIR_DIRECTION_CODE(sourceB.elevation, sourceB.azimuth);
     }
     QString config = QString("%1 %2 %3").arg(value).arg(a).arg(b);

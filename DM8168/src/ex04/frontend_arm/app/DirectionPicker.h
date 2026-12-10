@@ -10,6 +10,7 @@ public:
     explicit DirectionPicker(const QString &name, const SoundDirection &initial, QWidget *parent = 0);
     SoundDirection direction() const;
     bool isValid() const;
+    void setDirection(const SoundDirection &direction);
 signals:
     void changed();
 private slots:

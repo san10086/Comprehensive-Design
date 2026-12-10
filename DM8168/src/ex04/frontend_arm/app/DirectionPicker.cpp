@@ -37,6 +37,14 @@ SoundDirection DirectionPicker::direction() const
         azimuth_->currentIndex() > 0 ? azimuth_->itemData(azimuth_->currentIndex()).toInt() : -1);
 }
 bool DirectionPicker::isValid() const { return direction().isValid(); }
+void DirectionPicker::setDirection(const SoundDirection &direction)
+{
+    if(!direction.isValid())return;
+    const bool blocked=blockSignals(true);
+    elevation_->setCurrentIndex(elevation_->findData(direction.elevation));
+    azimuth_->setCurrentIndex(azimuth_->findData(direction.azimuth));
+    blockSignals(blocked);if(!blocked)emit changed();
+}
 void DirectionPicker::updateAzimuths()
 {
     const int previous = azimuth_->currentIndex() > 0 ? azimuth_->itemData(azimuth_->currentIndex()).toInt() : -1;

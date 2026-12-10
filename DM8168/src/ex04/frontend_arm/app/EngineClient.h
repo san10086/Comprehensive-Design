@@ -68,6 +68,7 @@ signals:
     void configurationApplied(const QString &configuration);
     void configurationRejected(const QString &reason);
     void motionStatus(const QString &status);
+    void runtimeStatus(const RuntimeStatus &status);
     void failed();
 private slots:
     void poll();

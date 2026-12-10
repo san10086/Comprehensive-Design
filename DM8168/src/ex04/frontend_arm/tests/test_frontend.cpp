@@ -98,8 +98,11 @@ private slots:
     {
         RunRequest request;
         request.mode = "audio";
-        request.algorithm = "speed2";
-        QVERIFY(!request.validate().isEmpty());
+        foreach (const QString &mode, QStringList() << "smoke" << "file" << "audio") {
+            request.mode = mode; request.algorithm = "speed2";
+            QVERIFY(!request.validate(false).isEmpty());
+        }
+        request.mode = "audio";
         request.algorithm = "spatial";
         QVERIFY(request.validate().isEmpty());
         request.mode = "smoke";
@@ -175,7 +178,7 @@ private slots:
         QVERIFY(!runner.start(directory_, request));
         QVERIFY(waitFor(done));
         QVERIFY(done.at(0).at(0).toBool());
-        QCOMPARE(trace(), QByteArray("startup\n<DSP>\n<file>\n<--input>\n<input name;$(touch injected).wav>\n<--output>\n<output name.wav>\n<--algo>\n<spatial>\n<--elevation>\n<60>\n<--azimuth>\n<250>\nshutdown\n"));
+        QCOMPARE(trace(), QByteArray("startup\n<DSP>\n<file>\n<--input>\n<input name;$(touch injected).wav>\n<--output>\n<output name.wav>\n<--algo>\n<room>\n<--elevation>\n<60>\n<--azimuth>\n<250>\n<--room>\n<small>\n<--distance>\n<1.0>\nshutdown\n"));
         QVERIFY(!QFile::exists(directory_ + "/injected"));
     }
 

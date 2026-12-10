@@ -6,7 +6,7 @@
 /*
  * Process interleaved S16_LE stereo PCM in-place.
  * numSamples is the frame count per channel.
- * mode: 0=passthrough, 1=swap, 3=speed2.
+ * mode: 0=passthrough, 1=swap.
  * Returns 0 on success or -1 on unsupported mode.
  */
 int dsp_process_audio(int16_t *pData, int numSamples, int mode);

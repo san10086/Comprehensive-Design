@@ -6,6 +6,7 @@ import argparse
 from array import array
 import hashlib
 import json
+from datetime import datetime, timezone
 import math
 from pathlib import Path
 import struct
@@ -88,6 +89,9 @@ def compare(fixtures_dir,results,report):
                        sha256=hashlib.sha256((results/(name+'.wav')).read_bytes()).hexdigest(),
                        passed=error<=case['tolerance_lsb'])
         except (OSError,ValueError,wave.Error) as e: row['error']=str(e)
+        row.update(configuration={key:case[key] for key in ('dual','preset','distance_a','distance_b')},
+                   output=name+'.wav',reference='independent-room-double-v1',
+                   verified_at=datetime.now(timezone.utc).isoformat())
         rows.append(row); print(json.dumps(row))
     report.write_text(json.dumps(dict(board_listening='pending',cases=rows),indent=2)+'\n',encoding='utf-8')
     return all(r['passed'] for r in rows)
