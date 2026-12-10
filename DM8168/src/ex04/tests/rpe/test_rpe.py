@@ -65,7 +65,7 @@ class RpeTest(unittest.TestCase):
         p = self.run_app(self.file_args(), 'getbufinfo')
         self.assertIn('rc=-1 extended=-1',p.stderr)
     def test_smoke_compatibility(self):
-        for mode in ['passthrough','swap','speed2']:
+        for mode in ['passthrough','swap']:
             p = self.run_app(['smoke','--algo',mode])
             self.assertEqual(p.returncode,0,p.stdout+p.stderr)
     def test_removed_gain_commands_are_rejected(self):
@@ -77,6 +77,15 @@ class RpeTest(unittest.TestCase):
                     p = self.run_app(arguments)
                     self.assertNotEqual(p.returncode,0,p.stdout+p.stderr)
                     self.assertNotIn('RPE configured:',p.stdout)
+    def test_removed_speed_commands_are_rejected(self):
+        for alias in ['speed2', 'speed_x2', '2x', '3']:
+            for args in [['smoke', alias], ['smoke', '--algo', alias],
+                         self.file_args(algo=alias), ['audio', '--algo', alias]]:
+                with self.subTest(args=args):
+                    p = self.run_app(args)
+                    self.assertNotEqual(p.returncode, 0, p.stdout+p.stderr)
+                    self.assertNotIn('RPE configured:', p.stdout)
+
     def test_short_blocks_and_tail(self):
         _, _, data = verify.read_wav(self.fixtures/'input.wav')
         h = verify.pair(self.root, (40,45))

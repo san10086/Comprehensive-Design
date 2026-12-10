@@ -62,12 +62,9 @@ static QString algorithmLabel(const QString &algorithm)
 {
     if (algorithm == "spatial") return tr8("单声源空间定位");
     if (algorithm == "dual") return tr8("双声源空间定位");
-    if (algorithm == "room") return tr8("距离与房间感 · 单声源");
-    if (algorithm == "room-dual") return tr8("距离与房间感 · 双声源");
     if (algorithm == "motion") return tr8("单声源运动");
     if (algorithm == "passthrough") return tr8("直通");
     if (algorithm == "swap") return tr8("左右声道交换");
-    if (algorithm == "speed2") return tr8("倍速 ×2");
     return algorithm;
 }
 
@@ -435,10 +432,10 @@ void MainWindow::updateFields()
     saveOutput_->setVisible(m != "record" && canSave);
     outputRow_->setVisible(m == "record" || (canSave && saveOutput_->isChecked()));
     algorithm_->setEnabled(m != "record");
-    const bool motion=a=="motion", room = a == "room" || a == "room-dual" || motion, dual = a == "dual" || a == "room-dual";
+    const bool motion=a=="motion", room = a == "spatial" || a == "dual" || motion, dual = a == "dual";
     directions_->setVisible(m != "record" && !motion && (a == "spatial" || dual || room));
-    single_->setVisible(a == "spatial" || a == "room"); sourceA_->setVisible(dual); sourceB_->setVisible(dual);
-    roomControls_->setVisible(m != "record" && room); distanceBRow_->setVisible(a == "room-dual");
+    single_->setVisible(a == "spatial"); sourceA_->setVisible(dual); sourceB_->setVisible(dual);
+    roomControls_->setVisible(m != "record" && room); distanceBRow_->setVisible(dual);
     distanceControls_->setVisible(!motion); motionControls_->setVisible(m!="record" && motion);
     motionCircleRow_->setVisible(trajectory_->currentIndex()==0);
     motionLineRow_->setVisible(trajectory_->currentIndex()==1);
@@ -560,7 +557,7 @@ void MainWindow::startAudio()
     if ((r.mode == "record" || (r.mode == "file" && saveOutput_->isChecked())) && r.outputWav.isEmpty()) {
         parameterError(tr8("请选择保存位置"), output_); return;
     }
-    if (r.mode != "record" && (r.algorithm == "spatial" || r.algorithm == "room") && !single_->isValid()) {
+    if (r.mode != "record" && r.algorithm == "spatial" && !single_->isValid()) {
         parameterError(tr8("请选择声源方位角"), single_); return;
     }
     if (r.mode != "record" && r.isDual() && (!sourceA_->isValid() || !sourceB_->isValid())) {
@@ -731,13 +728,12 @@ void MainWindow::configurationApplied(const QString &configuration)
     } else {
         if (mode == 0) text = algorithmLabel("passthrough");
         else if (mode == 1) text = algorithmLabel("swap");
-        else if (mode == 3) text = algorithmLabel("speed2");
         else text = tr8("空间处理");
     }
     applied_->setToolTip(tr8("后端已确认：") + text);
     if ((mode == 12 || mode == 13) && values.size() == 6) {
         const QString preset = (QStringList() << tr8("干声") << tr8("小房间") << tr8("大厅")).value(values[3].toInt());
-        text = (mode == 12 ? tr8("单声源房间") : tr8("双声源房间")) + " · " + preset + QString(" A %1").arg(values[4].toInt()/10.0,0,'f',1) +
+        text = (mode == 12 ? tr8("单声源空间定位") : tr8("双声源空间定位")) + " · " + preset + QString(" A %1").arg(values[4].toInt()/10.0,0,'f',1) +
                 (mode == 13 ? QString(" B %1").arg(values[5].toInt()/10.0,0,'f',1) : QString());
     }
     applied_->setText(tr8("已应用：") + text);

@@ -66,9 +66,9 @@ int main(int argc, char **argv)
         assert(rpe_spatial_configure(one, &bad, sizeof(bad)) < 0);
     }
     {
-        const int retired[] = {2,4,5};
+        const int retired[] = {2,3,4,5,8};
         int j;
-        for (j=0; j<3; ++j) {
+        for (j=0; j<(int)(sizeof(retired)/sizeof(retired[0])); ++j) {
             assert(hrirLoadConfig(&bad, argv[1], retired[j], -1, -1) < 0);
             assert(hrirLoadConfig(&bad, argv[1], APP_ALGO_MODE_PASSTHROUGH, -1, -1) == 0);
             bad.mode=(uint32_t)retired[j];

@@ -31,8 +31,8 @@ struct RunRequest
     int roomPreset, distanceA, distanceB; // relative distance in tenths
     MotionConfig motion;
     bool isMotion() const { return algorithm == "motion"; }
-    bool isRoom() const { return algorithm == "room" || algorithm == "room-dual" || isMotion(); }
-    bool isDual() const { return algorithm == "dual" || algorithm == "room-dual"; }
+    bool isRoom() const { return algorithm == "spatial" || algorithm == "dual" || isMotion(); }
+    bool isDual() const { return algorithm == "dual"; }
 
     QString validate(bool requirePaths = true) const;
     QStringList arguments() const;

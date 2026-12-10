@@ -159,9 +159,9 @@ int main(void) {
 
     params = Module.audioAlgo.params;
     {
-        const int retired[] = {2,4,5};
+        const int retired[] = {2,3,4,5,8};
         int i;
-        for (i=0; i<3; ++i) {
+        for (i=0; i<(int)(sizeof(retired)/sizeof(retired[0])); ++i) {
             params.mode = (UInt32)retired[i];
             assert(Server_handleAlgorithmMode(params.mode) < 0);
             assert(AudioAlgo_setParams(&Module.audioAlgo, &params) < 0);

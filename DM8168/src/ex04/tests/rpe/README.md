@@ -1,5 +1,15 @@
 # RPE offline and realtime regression
 
+## Unified spatial controls and removed speed mode (2026-12-10)
+
+`test_rpe.py` rejects all removed speed aliases in smoke/file/audio commands;
+`core_test.c` rejects retired mode 3 in the HRIR loader and checksummed DSP
+configuration. Qt tests cover the two spatial choices with integrated room and
+distance controls, file mapping to `room`/`room-dual`, engine modes 12/13 and
+configuration acknowledgements. Legacy CLI spatial modes remain numerical
+reference paths; use `test_room.py` for the renderer selected by the unified UI.
+Native regressions do not establish SDK/ABI or board acceptance.
+
 ## Fixed 3-D circles (2026-12-04)
 
 `python3 tests/rpe/test_motion3d.py` checks the actual geometry, real HRIR bilinear interpolation and cardinal directions, 120-node bank, complete-circle partition invariance, history preservation, paused/interrupted crossfades, restart and rejection of v4. Current wire version is v5, configuration remains 4204 bytes, bank is 245780 bytes and native renderer is 392528 bytes (384 KiB limit).

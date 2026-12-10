@@ -30,7 +30,7 @@ RPE 握手／配置为 v5，本文控制及波形 JSON envelope 保持 v1。
 | 12 room、13 room-dual | 方向规则同单／双源，额外提供房间和距离；使用 set-room |
 | 14 motion | 轨迹决定方向；启动使用运动选项，运行中使用 set-motion |
 
-模式 2、4、5 已退役，模式 8 orbit 停用；实时入口也拒绝 speed2（3）。方向码为 `360*(elevation+90)+azimuth`，必须在
+模式 2、3、4、5 已退役，模式 8 orbit 停用；倍速计算和所有入口均已移除。方向码为 `360*(elevation+90)+azimuth`，必须在
 `directions` 输出的 710 项内。例如 40e045 为 46845，60e250 为 54250。
 `set` 每次提供完整配置，不继承未提供字段。
 

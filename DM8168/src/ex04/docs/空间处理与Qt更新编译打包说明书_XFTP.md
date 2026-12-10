@@ -2,13 +2,13 @@
 
 2026-12-05：用户确认当前源码已通过验收。以下用于从当前源码重新构建；不再使用旧 sync、运动首版或诊断包覆盖现有源码。环境为 DM8168、TI EZSDK 5.05、RPE 1.00.00.12、ARM 2014.05、C674 CGT 7.3.1、Qt 5.9.7。
 
-2026-12-06：新增 `run-qt5.sh --display hdmi|vnc` 正式入口；本轮使用新标签 `hdmi-vnc-20261206-v1`。本次仅修改启动脚本和文档，无需因显示参数重新编译 ARM／DSP／Qt；下文提供完整源码包的标准构建与部署流程。新版入口的板端显示、重连及音频共存仍需单独验收。
+2026-12-10：删除倍速计算和 UI，将距离／房间控制合并到“单／双声源空间定位”。本轮使用新标签 `spatial-room-20261210-v1`，必须配套重新构建 ARM／DSP／Qt；本机回归范围见 [前端验证记录](../frontend_arm/VALIDATION.md)，真实 SDK 构建、板端数值和试听仍待用户执行。HDMI／VNC 继续使用既有统一启动入口。
 
 ## 执行位置与前提
 
 | 位置 | 路径与职责 |
 |---|---|
-| Windows 本机 | `D:\develop\vscode\projects\ex04`；打包源码，用户用 Xftp 上传 |
+| Windows 本机 | `D:\develop\repository\Comprehensive-Design\DM8168\src\ex04`；打包源码，用户用 Xftp 上传 |
 | 虚拟机上传目录 | `/tmp`；存放源码归档及两份校验文件 |
 | 虚拟机源码目录 | `/home/user/ex04`；每轮替换后校验、构建 |
 | 虚拟机 EZSDK | `/home/user/ti-ezsdk_dm816x-evm_5_05_01_04`；原 SDK 不修改 |
@@ -23,8 +23,8 @@ Windows 需要 Python3；虚拟机需要 Python3、Bash、Make 及已配置的 S
 在当前源码根目录执行一次；重打包时更换标签，历史包和校验值不覆盖。
 
 ```powershell
-Set-Location 'D:\develop\vscode\projects\ex04'
-python tools/rpe/package_source.py --tag hdmi-vnc-20261206-v1
+Set-Location 'D:\develop\repository\Comprehensive-Design\DM8168\src\ex04'
+python tools/rpe/package_source.py --tag spatial-room-20261210-v1
 ```
 
 在 `delivery/` 生成 `.tar.gz`、`.sha256`、`.md5`，包内带 `SOURCE_SHA256SUMS`。用户通过 Xftp 手动将三个文件上传到虚拟机 `/tmp`。包内不含 SDK、构建缓存、旧交付目录、视频、AGENTS.md 或登录凭据。
@@ -39,13 +39,13 @@ python tools/rpe/package_source.py --tag hdmi-vnc-20261206-v1
 (
 set -eu
 cd /tmp
-sha256sum -c ex04-source-hdmi-vnc-20261206-v1.tar.gz.sha256
+sha256sum -c ex04-source-spatial-room-20261210-v1.tar.gz.sha256
 EX04_SOURCE=$(readlink -f /home/user/ex04)
 [ "$EX04_SOURCE" = /home/user/ex04 ] || { echo 'Unexpected source target' >&2; exit 1; }
 cd /home/user
 rm -rf -- "$EX04_SOURCE"
 mkdir -- "$EX04_SOURCE"
-tar -xzf /tmp/ex04-source-hdmi-vnc-20261206-v1.tar.gz -C "$EX04_SOURCE"
+tar -xzf /tmp/ex04-source-spatial-room-20261210-v1.tar.gz -C "$EX04_SOURCE"
 cd "$EX04_SOURCE"
 sha256sum -c SOURCE_SHA256SUMS > /tmp/ex04-source-check.log
 )
@@ -57,12 +57,12 @@ sha256sum -c SOURCE_SHA256SUMS > /tmp/ex04-source-check.log
 
 ```sh
 cd /home/user/ex04
-EX04_FULL_RELEASE_DIR=build/release-hdmi-vnc-20261206-v1 bash tools/rpe/build_full.sh
+EX04_FULL_RELEASE_DIR=build/release-spatial-room-20261210-v1 bash tools/rpe/build_full.sh
 ```
 
 脚本校验源码清单，使用已验证工具链，通过 EZSDK 顶层 `rpe_show-products`／`rpe` 构建隔离 RPE 副本，显式使用 ti816x-evm、ARM／DSP release 和 Bash；原 SDK 保持不变。随后构建 ARM Qt GUI、IPC peer 和引擎客户端测试程序，再生成成套运行包。
 
-成功标志为 `FULL_BUILD_OK`。日志保存在 `logs/`，输出目录为 `build/release-hdmi-vnc-20261206-v1`，旁边带运行包及 SHA256／MD5。已有构建目录不会被脚本覆盖；失败后保留日志，处理原因再重新构建，不使用旧产物冒充本轮成功。
+成功标志为 `FULL_BUILD_OK`。日志保存在 `logs/`，输出目录为 `build/release-spatial-room-20261210-v1`，旁边带运行包及 SHA256／MD5。已有构建目录不会被脚本覆盖；失败后保留日志，处理原因再重新构建，不使用旧产物冒充本轮成功。
 
 仅更换 `EX04_FULL_RELEASE_DIR` 不会改变脚本内部的 RPE／Qt 构建目录。需要从头重试时，先把唯一日志和结果保存到源码目录外，再按第 2 节从已校验归档重新替换 `/home/user/ex04`，避免残留目录触发拒绝覆盖。若修改了源码，应回到本机生成新标签的归档，而不是重解压旧包丢失修改。
 
@@ -75,7 +75,7 @@ EX04_FULL_RELEASE_DIR=build/release-hdmi-vnc-20261206-v1 bash tools/rpe/build_fu
 ```sh
 cd /home/user/ex04
 sudo make install BACKEND=rpe \
-  RPE_RELEASE_DIR=/home/user/ex04/build/release-hdmi-vnc-20261206-v1 \
+  RPE_RELEASE_DIR=/home/user/ex04/build/release-spatial-room-20261210-v1 \
   EXEC_DIR=/home/user/ti-ezsdk_dm816x-evm_5_05_01_04/filesystem/ezsdk-dm816x-evm-rootfs/home/root
 ```
 
@@ -88,9 +88,9 @@ rootfs 安装不代表板端已收到文件。板端未挂载该 NFS rootfs 时�
 若板端已经使用上述 NFS rootfs，跳过本小节。否则，用户手动取出虚拟机中以下三个文件，并传到**板端 `/tmp`**；不要误用 Windows 生成的 `ex04-source-...` 源码包：
 
 ```text
-/home/user/ex04/build/release-hdmi-vnc-20261206-v1.tar.gz
-/home/user/ex04/build/release-hdmi-vnc-20261206-v1.tar.gz.sha256
-/home/user/ex04/build/release-hdmi-vnc-20261206-v1.tar.gz.md5
+/home/user/ex04/build/release-spatial-room-20261210-v1.tar.gz
+/home/user/ex04/build/release-spatial-room-20261210-v1.tar.gz.sha256
+/home/user/ex04/build/release-spatial-room-20261210-v1.tar.gz.md5
 ```
 
 停止 GUI 和全部音频任务，确认 DSP 已正常停止。在板端执行下面的独立子 shell；保留本轮暂存目录，不删除旧日志和音频：
@@ -99,7 +99,7 @@ rootfs 安装不代表板端已收到文件。板端未挂载该 NFS rootfs 时�
 (
 set -eu
 cd /tmp
-EX04_ARCHIVE=release-hdmi-vnc-20261206-v1.tar.gz
+EX04_ARCHIVE=release-spatial-room-20261210-v1.tar.gz
 if sha256sum /dev/null >/dev/null 2>&1; then
   sha256sum -c "$EX04_ARCHIVE.sha256"
 elif busybox sha256sum /dev/null >/dev/null 2>&1; then
@@ -167,6 +167,6 @@ EX04_RESULTS=$(mktemp -d ./results.XXXXXX)
 
 实时示例为 `./run-rpe.sh engine --mode 0 --seconds 30`，录音为 `./run-rpe.sh record --seconds 10 --output 新文件.wav`。完整选项使用 `./app_host_rpe --help`，运行中控制见 [引擎协议](../host/engine/PROTOCOL.md)。
 
-离线数值校验使用 `tools/rpe/board-acceptance.sh`、`verify_offline.py`；距离与房间感使用 `board-room-acceptance.sh`、`room_acceptance.py`。短参考音频用于数值比较，运动与方向效果另用长音频试听；本地 mock、构建、发布校验、安装和板端运行各按实际结果记录。
+离线纯 HRIR 参考校验使用 `tools/rpe/board-acceptance.sh`、`verify_offline.py`；2026-12-10 合并后的“单／双声源空间定位”包含距离与房间处理，使用 `board-room-acceptance.sh`、`room_acceptance.py` 验证。Qt 文件入口映射到 `room`／`room-dual`，实时使用模式 12／13；倍速功能已移除。本轮应配套重建 ARM、DSP 和 Qt，旧验收记录不能代替本轮验证。短参考音频用于数值比较，运动与方向效果另用长音频试听；本地 mock、构建、发布校验、安装和板端运行各按实际结果记录。
 
 逐项操作、模式编号和动态控制见[使用手册](使用手册.md)；回归、音频保管及 Git 同步见[维护与测试](维护与测试.md)。

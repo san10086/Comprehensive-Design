@@ -131,7 +131,8 @@ private slots:
         r.algorithm = "spatial"; r.direction = SoundDirection(60, 250);
         QVERIFY(r.validate().isEmpty());
         QCOMPARE(r.arguments(), QStringList() << "DSP" << "file" << "--input" << r.inputWav
-            << "--output" << "swap" << "--algo" << "spatial" << "--elevation" << "60" << "--azimuth" << "250");
+            << "--output" << "swap" << "--algo" << "room" << "--elevation" << "60" << "--azimuth" << "250"
+            << "--room" << "small" << "--distance" << "1.0");
         r.algorithm = "dual"; r.sourceA = SoundDirection(0, 270); r.sourceB = SoundDirection(0, 90);
         QVERIFY(r.validate().isEmpty());
         QVERIFY(r.arguments().contains("--a-elevation")); QVERIFY(!r.arguments().contains("--elevation"));
@@ -149,20 +150,30 @@ private slots:
     }
     void roomParametersAndLayout()
     {
-        RunRequest r; r.mode="file"; r.inputWav="sources.wav"; r.algorithm="room";
+        RunRequest r; r.mode="file"; r.inputWav="sources.wav"; r.algorithm="spatial";
         r.direction=SoundDirection(0,0); r.roomPreset=2; r.distanceA=35;
         QVERIFY(r.validate().isEmpty());
         QCOMPARE(r.engineConfiguration(),QString("12 32400 -1 2 35 10"));
         QVERIFY(r.arguments().contains("--distance")); QVERIFY(r.arguments().contains("3.5"));
         r.mode="audio";
         QVERIFY(r.rpeArguments("/tmp/e.sock").contains("--distance-a"));
-        r.algorithm="room-dual"; r.distanceB=80;
+        r.algorithm="dual"; r.distanceB=80;
         QVERIFY(r.engineConfiguration().startsWith("13 "));
         QVERIFY(r.arguments().contains("--b-distance"));
         r.distanceB=81; QVERIFY(!r.validate(false).isEmpty());
         MainWindow w; w.resize(800,480); w.show();
         QTest::mouseClick(w.findChild<QPushButton *>("navParameters"),Qt::LeftButton);
-        QComboBox *a=w.findChild<QComboBox *>("algorithm"); a->setCurrentIndex(a->findData("room-dual"));
+        QComboBox *a=w.findChild<QComboBox *>("algorithm"); a->setCurrentIndex(a->findData("dual"));
+        QCOMPARE(a->count(),5);
+        QCOMPARE(a->currentText(),QString::fromUtf8("双声源空间定位"));
+        QVERIFY(a->findData("room")<0 && a->findData("room-dual")<0 && a->findData("speed2")<0);
+        QVERIFY(w.findChild<QWidget *>("roomControls")->isVisibleTo(&w));
+        QVERIFY(w.findChild<QSlider *>("distanceB")->isVisibleTo(&w));
+        a->setCurrentIndex(a->findData("spatial"));
+        QCOMPARE(a->currentText(),QString::fromUtf8("单声源空间定位"));
+        QVERIFY(w.findChild<QWidget *>("roomControls")->isVisibleTo(&w));
+        QVERIFY(!w.findChild<QSlider *>("distanceB")->isVisibleTo(&w));
+        a->setCurrentIndex(a->findData("dual"));
         QComboBox *preset=w.findChild<QComboBox *>("roomPreset");
         QCOMPARE(preset->currentIndex(),1);
         QSlider *distance=w.findChild<QSlider *>("distanceA");

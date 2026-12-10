@@ -39,11 +39,12 @@ private slots:
     void engineArguments()
     {
         RunRequest r; r.mode = "audio"; r.algorithm = "spatial"; r.direction = SoundDirection(40,45);
-        QCOMPARE(r.engineConfiguration(), QString("10 46845 -1"));
+        QCOMPARE(r.engineConfiguration(), QString("12 46845 -1 1 10 10"));
         QCOMPARE(r.rpeArguments("/tmp/example"), QStringList() << "DSP" << "engine" << "--socket" << "/tmp/example"
-                 << "--seconds" << "5" << "--mode" << "10" << "--a" << "46845");
+                 << "--seconds" << "5" << "--mode" << "12" << "--a" << "46845"
+                 << "--room" << "1" << "--distance-a" << "10" << "--distance-b" << "10");
         r.algorithm = "dual"; r.sourceA = SoundDirection(40,45); r.sourceB = SoundDirection(60,250);
-        QCOMPARE(r.engineConfiguration(), QString("11 46845 54250"));
+        QCOMPARE(r.engineConfiguration(), QString("13 46845 54250 1 10 10"));
         r.algorithm = "orbit"; QVERIFY(!r.validate().isEmpty());
         r.algorithm = "speed2"; QVERIFY(!r.validate().isEmpty());
         r.mode = "file"; r.inputWav = "space ; $(literal).wav";
@@ -94,7 +95,7 @@ private slots:
     void latestRoomConfigurationAndAcknowledgement()
     {
         EngineClient c; c.running_=true; c.remoteSession_="room-session"; c.pending_="status";
-        RunRequest r; r.mode="audio"; r.algorithm="room-dual";
+        RunRequest r; r.mode="audio"; r.algorithm="dual";
         r.distanceA=20; QVERIFY(c.configure(r));
         r.distanceA=80; r.roomPreset=2; QVERIFY(c.configure(r));
         QCOMPARE(c.queuedConfiguration_,QByteArray("set-room 13 32670 32490 2 80 10"));
