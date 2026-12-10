@@ -19,3 +19,8 @@ HEADERS += AudioBackend.h WavReader.h WaveformWidget.h DirectionPicker.h
 RESOURCES += resources.qrc
 unix:!macx: LIBS += -lpthread
 linux: LIBS += -ldl
+
+SOURCES += SpatialField.cpp ConsoleMeters.cpp
+SOURCES += ParameterSlider.cpp
+HEADERS += ParameterSlider.h
+HEADERS += SpatialField.h ConsoleMeters.h RuntimeStatus.h

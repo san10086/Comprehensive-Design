@@ -41,6 +41,9 @@ typedef struct {
     uint64_t configureCalls, configureUs, configureMaxUs, steadyMaxUs, steadyServiceMaxUs;
     uint64_t busySince, processed, processUs, maxUs, overBudget, resets, applied;
     uint64_t startUs, captureFrames, playbackFrames, pipelineMaxUs, serviceMaxUs, serviceOverBudget;
+    uint64_t processedFrames, levelLeft, levelRight, levelFrames;
+    uint64_t pendingLeft, pendingRight;
+    unsigned int pendingFrames;
 } Engine;
 static volatile sig_atomic_t stopSignal;
 static void stopHandler(int sig) { (void)sig; stopSignal = 1; }
@@ -70,6 +73,7 @@ static void *worker(void *arg)
         int change, mode, a, b, discontinuity, i, soft, wasTransition;
         RpeRenderConfig target;
         uint64_t started, elapsed, serviceStart;
+        uint64_t levelLeft=0,levelRight=0;
         pthread_mutex_lock(&e->lock);
         block = &e->pool[next % SLOTS];
         while (block->state != READY && !e->stopping && !e->fatal)
@@ -136,6 +140,12 @@ static void *worker(void *arg)
             }
             last[0]=block->output[2*(block->frames-1)];
             last[1]=block->output[2*(block->frames-1)+1];
+            /* Complete PCM output, after startup fade. No sample tap, sqrt or
+             * logarithm in the audio worker; publish bounded ~250 ms windows. */
+            for(i=0;i<block->frames;++i) {
+                int32_t left=block->output[2*i],right=block->output[2*i+1];
+                levelLeft+=(uint64_t)(left*left);levelRight+=(uint64_t)(right*right);
+            }
             expected=block->position+(uint64_t)block->frames; lastEpoch=block->epoch;
         }
         pthread_mutex_lock(&e->lock);
@@ -144,6 +154,13 @@ static void *worker(void *arg)
             if(APP_ALGO_MODE_IS_MOTION(e->mode)) rpeDspMotionStatus(&e->motionPhase,&e->motion);
             e->transition=rpeDspRoomTransition(); e->clippedSamples+=rpeDspBlockClips();
             e->processed++; e->processUs+=elapsed;
+            e->processedFrames+=(uint64_t)block->frames;
+            if(change || discontinuity) {e->pendingLeft=e->pendingRight=0;e->pendingFrames=0;e->levelFrames=0;}
+            e->pendingLeft+=levelLeft;e->pendingRight+=levelRight;e->pendingFrames+=(unsigned)block->frames;
+            if(e->pendingFrames>=11025) {
+                e->levelLeft=e->pendingLeft;e->levelRight=e->pendingRight;e->levelFrames=e->pendingFrames;
+                e->pendingLeft=e->pendingRight=0;e->pendingFrames=0;
+            }
             if (elapsed>e->maxUs) e->maxUs=elapsed;
             if (!change && !discontinuity && !wasTransition && !e->transition && elapsed>e->steadyMaxUs)
                 e->steadyMaxUs=elapsed;
@@ -235,6 +252,7 @@ static void describe(Engine *e, char *out, size_t size, const char *session,
         "\"captured\":%llu,\"processed\":%llu,\"played\":%llu,\"dropped\":%llu,"
         "\"wave_dropped\":%llu,\"reply_dropped\":%llu,\"capture_xruns\":%u,\"playback_xruns\":%u,"
         "\"queue_high_water\":%d,\"process_total_us\":%llu,\"process_max_us\":%llu,"
+        "\"processed_frames\":%llu,\"level_energy_l\":%llu,\"level_energy_r\":%llu,\"level_frames\":%llu,"
         "\"over_budget\":%llu,\"history_resets\":%llu,\"elapsed_us\":%llu,"
         "\"capture_frames\":%llu,\"playback_frames\":%llu,\"input_to_write_max_us\":%llu,"
         "\"service_max_us\":%llu,\"service_over_budget\":%llu,"
@@ -247,7 +265,8 @@ static void describe(Engine *e, char *out, size_t size, const char *session,
         (e->initialized?"running":"starting"))),e->captureMap.swap,e->mode,e->a,e->b,e->roomPreset,e->distanceA,e->distanceB,
         e->transition,U64(e->clippedSamples),e->stopFrames,U64(e->applied),
         U64(captured),U64(e->processed),U64(played),U64(dropped),U64(waveDrops),U64(replyDrops),
-        capXruns,pbXruns,highWater,U64(e->processUs),U64(e->maxUs),U64(e->overBudget),U64(e->resets),
+        capXruns,pbXruns,highWater,U64(e->processUs),U64(e->maxUs),
+        U64(e->processedFrames),U64(e->levelLeft),U64(e->levelRight),U64(e->levelFrames),U64(e->overBudget),U64(e->resets),
         U64(engineIoNowUs()-e->startUs),U64(e->captureFrames),U64(e->playbackFrames),
         U64(e->pipelineMaxUs),U64(e->serviceMaxUs),U64(e->serviceOverBudget),
         U64(e->configureCalls),U64(e->configureUs),U64(e->configureMaxUs),

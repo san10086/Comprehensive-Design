@@ -7,6 +7,7 @@ import argparse
 from array import array
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import struct
 import sys
@@ -101,6 +102,9 @@ def compare(fixtures_dir, results, report):
         except (OSError, ValueError, wave.Error, EOFError) as error:
             ok = False; record = dict(case=name, passed=False, error=str(error))
         passed &= ok; records.append(record); print(json.dumps(record))
+        record.update(configuration=dict(mode=mode,source_a=a,source_b=b),
+                      output=name+'.wav',reference='direct-q15-v1',
+                      verified_at=datetime.now(timezone.utc).isoformat())
     if report:
         report.write_text(json.dumps({'passed': passed, 'cases': records}, indent=2)+'\n')
     return passed

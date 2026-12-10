@@ -21,6 +21,8 @@
 
 `run-qt5.sh` 是统一入口：`--display hdmi` 使用 HDMI，`--display vnc` 使用 VNC 虚拟显示，不自动镜像 HDMI。显式 `--display` 优先于 `QT_QPA_PLATFORM`；省略时沿用该环境变量，未设置则默认 HDMI。将显示参数放在应用参数之前，如 `./run-qt5.sh --display vnc --windowed`。旧 `run-gui-vnc.sh` 仅作兼容包装，需搭配本轮更新的 `run-qt5.sh`。
 
+2026-12-10 控制台更新后，VNC 默认 1120×724，GUI 最小 960×664；不再使用旧的 800×480。此尺寸调整的板端显示、重连和音频共存仍待本轮验收。
+
 VNC 模式在启动前检查插件及端口；`PORT_BUSY=5900` 时检查现有 GUI／服务，不自动杀进程。只读查看监听可在板端执行 `netstat -lnt`，不要使用 `Test-NetConnection` 等纯 TCP 短连接探测这套旧插件。
 
 ## 退出与切换

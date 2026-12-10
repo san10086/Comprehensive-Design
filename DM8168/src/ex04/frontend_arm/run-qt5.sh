@@ -3,7 +3,7 @@ set -eu
 usage() {
     echo "Usage: $0 [--display hdmi|vnc] [application arguments]"
     echo 'Default: HDMI (linuxfb), or QT_QPA_PLATFORM when set.'
-    echo 'VNC: 800x480, port 5900. Put --display before application arguments.'
+    echo 'VNC: 1120x724, port 5900. Put --display before application arguments.'
 }
 EX04_PLATFORM=${QT_QPA_PLATFORM:-linuxfb}
 case "${1:-}" in
@@ -14,7 +14,7 @@ case "${1:-}" in
         fi
         case "$2" in
             hdmi) EX04_PLATFORM=linuxfb ;;
-            vnc) EX04_PLATFORM='vnc:size=800x480:port=5900' ;;
+            vnc) EX04_PLATFORM='vnc:size=1120x724:port=5900' ;;
             *) echo "Invalid display: $2" >&2; usage >&2; exit 2 ;;
         esac
         shift 2

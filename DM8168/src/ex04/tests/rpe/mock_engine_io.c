@@ -63,6 +63,8 @@ int engineIoRead(EngineIo *io,short *pcm,int frames)
     if(env("EX04_ENGINE_XRUN") && !io->capXrun++) return -2;
     frames=io->reads%3==0?17:frames;
     for(i=0;i<frames;++i) { pcm[2*i]=(short)(100+io->reads); pcm[2*i+1]=(short)(-200-io->reads); }
+    if(env("EX04_ENGINE_LEVEL_IMPULSES"))
+        for(i=0;i<frames;++i){pcm[2*i]=i%16?1000:0;pcm[2*i+1]=i%16?2000:0;}
     io->reads++; return frames;
 }
 int engineIoWrite(EngineIo *io,const short *pcm,int frames)

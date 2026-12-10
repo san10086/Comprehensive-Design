@@ -12,6 +12,7 @@ BoardBackend::BoardBackend(QObject *parent) : AudioBackend(parent), runner_(this
     connect(client_, SIGNAL(configurationApplied(QString)), this, SIGNAL(configurationApplied(QString)));
     connect(client_, SIGNAL(configurationRejected(QString)), this, SIGNAL(configurationRejected(QString)));
     connect(client_, SIGNAL(motionStatus(QString)), this, SIGNAL(motionStatus(QString)));
+    connect(client_, SIGNAL(runtimeStatus(RuntimeStatus)), this, SIGNAL(runtimeStatus(RuntimeStatus)));
     connect(client_, SIGNAL(failed()), this, SLOT(controlFailed()));
 }
 

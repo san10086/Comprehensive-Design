@@ -3,6 +3,9 @@
 #include <QMainWindow>
 #include "AudioBackend.h"
 #include "IpcSession.h"
+#include "RuntimeStatus.h"
+class SpatialField;
+class ConsoleMeters;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -61,6 +64,13 @@ private slots:
     void motionTrajectoryChanged();
     void toggleMotion();
     void restartMotion();
+    void selectSource(int source);
+    void spatialEdited();
+    void moveSource(int source, int azimuth, int distance);
+    void runtimeStatus(const RuntimeStatus &status);
+    void updateMotionView(int view);
+    void browseReport();
+    void showReportCase(int index);
 private:
     QWidget *buildWavePage();
     QWidget *buildParameterPage();
@@ -112,5 +122,16 @@ private:
     QTemporaryFile *preview_;
     QString resultPath_;
     bool autoPlay_, playing_;
+    SpatialField *field_;
+    ConsoleMeters *statistics_, *difference_;
+    QButtonGroup *sourceSelection_;
+    QSlider *azimuthSlider_, *elevationSlider_, *distanceSlider_;
+    QLabel *azimuthValue_, *elevationValue_, *distanceValue_, *elapsed_;
+    QComboBox *motionView_;
+    QWidget *spatialControls_, *stagePanel_, *controlRow_;
+    int selectedSource_;
+    bool syncingSpatial_;
+    QComboBox *reportCases_;
+    QLabel *reportResult_;
 };
 #endif

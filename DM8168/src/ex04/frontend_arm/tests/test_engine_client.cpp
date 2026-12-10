@@ -36,6 +36,21 @@ private slots:
         QVERIFY(!p.parse(QByteArray(4096, 'x')));
         QByteArray nul("{\"v\":1}"); nul.append('\0'); QVERIFY(!p.parse(nul));
     }
+    void runtimeSnapshotComesFromAcknowledgedControlPacket()
+    {
+        EngineClient c;c.running_=true;c.remoteSession_="runtime-session";
+        QSignalSpy snapshots(&c,SIGNAL(runtimeStatus(RuntimeStatus)));
+        c.pending_="status";c.pendingId_=1;
+        c.control("{\"v\":1,\"session\":\"runtime-session\",\"id\":1,\"ok\":true,\"event\":\"status\",\"state\":\"running\",\"mode\":0,\"elapsed_us\":1000000,\"process_total_us\":300000,\"processed_frames\":44100,\"dropped\":2,\"over_budget\":3,\"capture_xruns\":4,\"playback_xruns\":5,\"level_energy_l\":400,\"level_energy_r\":100,\"level_frames\":11025}");
+        QCOMPARE(snapshots.size(),1);RuntimeStatus s=qvariant_cast<RuntimeStatus>(snapshots.last().first());
+        QVERIFY(s.running&&s.countersValid&&s.levelValid&&!s.motionValid);QCOMPARE(s.frames,quint64(44100));QCOMPARE(s.dropped,quint64(2));QCOMPARE(s.energyLeft,quint64(400));
+        c.pending_="status";c.pendingId_=2;
+        c.control("{\"v\":1,\"session\":\"runtime-session\",\"id\":2,\"ok\":true,\"event\":\"status\",\"state\":\"running\",\"mode\":0}");
+        QCOMPARE(snapshots.size(),2);s=qvariant_cast<RuntimeStatus>(snapshots.last().first());QVERIFY(!s.countersValid&&!s.levelValid);
+        c.pending_="status";c.pendingId_=3;
+        c.control("{\"v\":1,\"session\":\"stale-session\",\"id\":3,\"ok\":true,\"event\":\"status\",\"state\":\"running\",\"mode\":0}");
+        QCOMPARE(snapshots.size(),2);
+    }
     void engineArguments()
     {
         RunRequest r; r.mode = "audio"; r.algorithm = "spatial"; r.direction = SoundDirection(40,45);

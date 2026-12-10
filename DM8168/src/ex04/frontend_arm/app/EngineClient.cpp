@@ -209,6 +209,7 @@ EngineClient::EngineClient(QObject *parent) : QObject(parent), controlFd_(-1), w
     handoffHighWater_(0), receiverError_(0)
 {
     connect(&timer_, SIGNAL(timeout()), this, SLOT(poll()));
+    qRegisterMetaType<RuntimeStatus>("RuntimeStatus");
     receiveTimer_.setSingleShot(true);
     connect(&receiveTimer_, SIGNAL(timeout()), this, SLOT(drainIncoming()));
     connect(&deliveryTimer_, SIGNAL(timeout()), this, SLOT(collectWave()));
@@ -399,6 +400,31 @@ void EngineClient::control(const QByteArray &bytes)
         }
     }
     const QByteArray state = packet.fields.value("state");
+    RuntimeStatus snapshot;
+    snapshot.running=running_;
+    const char *keys[]={"elapsed_us","process_total_us","processed_frames","dropped","over_budget","capture_xruns","playback_xruns"};
+    quint64 *targets[]={&snapshot.elapsedUs,&snapshot.processUs,&snapshot.frames,&snapshot.dropped,&snapshot.overBudget,&snapshot.captureXruns,&snapshot.playbackXruns};
+    snapshot.countersValid=true;
+    for(int i=0;i<7;++i){bool ok=false;const qint64 value=packet.number(keys[i],&ok);if(!ok||value<0)snapshot.countersValid=false;else *targets[i]=quint64(value);}
+    bool leftOk=false,rightOk=false,framesOk=false;
+    const qint64 left=packet.number("level_energy_l",&leftOk),right=packet.number("level_energy_r",&rightOk),frames=packet.number("level_frames",&framesOk);
+    snapshot.levelValid=leftOk&&rightOk&&framesOk&&left>=0&&right>=0&&frames>0;
+    if(snapshot.levelValid){snapshot.energyLeft=quint64(left);snapshot.energyRight=quint64(right);snapshot.levelFrames=quint64(frames);}
+    RunRequest &r=snapshot.configuration;r.mode="audio";
+    const int activeMode=int(packet.number("mode"));
+    r.algorithm=activeMode==14?"motion":(activeMode==11||activeMode==13)?"dual":(activeMode==10||activeMode==12)?"spatial":activeMode==1?"swap":"passthrough";
+    r.roomPreset=int(packet.number("room"));r.distanceA=int(packet.number("distance_a"));r.distanceB=int(packet.number("distance_b"));
+    const int directionA=int(packet.number("a")),directionB=int(packet.number("b"));
+    r.direction=r.sourceA=SoundDirection(directionA/360-90,directionA%360);r.sourceB=SoundDirection(directionB/360-90,directionB%360);
+    if(activeMode==14){
+        const char *motionKeys[]={"motion_type","motion_period","motion_radius","motion_extent","motion_offset","motion_near","motion_far","motion_bearing","motion_clockwise","motion_paused","motion_restart","motion_eccentricity"};
+        int32_t *motionValues[]={&r.motion.trajectory,&r.motion.periodMs,&r.motion.radius,&r.motion.extent,&r.motion.offset,&r.motion.nearDistance,&r.motion.farDistance,&r.motion.bearing,&r.motion.clockwise,&r.motion.paused,&r.motion.restart,&r.motion.eccentricity};
+        snapshot.motionValid=true;for(int i=0;i<12;++i){bool ok=false;const qint64 value=packet.number(motionKeys[i],&ok);if(!ok||value<0||value>2147483647)snapshot.motionValid=false;else *motionValues[i]=int32_t(value);}
+        bool ok=false;const qint64 phase=packet.number("motion_phase",&ok);
+        snapshot.motionValid=snapshot.motionValid&&motion_valid(&r.motion)&&ok&&phase>=0&&phase<motion_period_frames(&r.motion);
+        if(snapshot.motionValid)snapshot.phase=quint32(phase);
+    }
+    emit runtimeStatus(snapshot);
     emit stateChanged(state == "running" ? QString::fromUtf8("引擎已确认运行") :
         state == "starting" ? QString::fromUtf8("引擎初始化中") :
         state == "stopping" ? QString::fromUtf8("引擎正在停止并排空音频") :

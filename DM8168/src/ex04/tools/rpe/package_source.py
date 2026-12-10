@@ -25,6 +25,7 @@ def package(tag, rpe_only=False):
     paths.add(ROOT / 'tools/deploy/run-gui-vnc.sh')
     for name in ['VNC_BRIDGE.md', 'start-vnc.cmd', 'start-vnc.ps1', 'vnc-qt597-bridge.py', 'fonts.conf']:
         paths.add(ROOT / 'tools/deploy' / name)
+    paths.add(ROOT / 'docs/new/控制台合并与交互说明.md')
     paths.add(ROOT / 'docs/new/C674x_Q15_FIR集成与部署.md')
     paths.add(ROOT / 'docs/new/距离与房间感模拟_实现与验收.md')
     suffixes = {'.c', '.h', '.inc', '.cfg', '.bld', '.py', '.sh', '.m', '.md',
