@@ -62,3 +62,6 @@ QPushButton#selectSourceB { border-top-left-radius: 0; border-bottom-left-radius
 QPushButton#selectSourceA:checked { color: #137c9b; background: #eaf5f7; border-color: #137c9b; }
 QPushButton#selectSourceB:checked { color: #a36921; background: #fcf3e6; border-color: #b57427; }
 QWidget#motionControls QSpinBox, QWidget#motionControls QDoubleSpinBox { background: #f3f7fa; border-color: #e3ebf2; font-size: 13px; }
+
+QAbstractSpinBox[parameterEditor="true"] { padding: 0 6px; }
+QAbstractSpinBox[parameterEditor="true"] QLineEdit { background: transparent; border: none; padding: 0; min-height: 0; }
