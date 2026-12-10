@@ -17,6 +17,7 @@
 #include <QSlider>
 #include <QStackedWidget>
 #include <QStyleFactory>
+#include <QStyleOptionFrame>
 #include <QTabWidget>
 #include <QTemporaryFile>
 #include "MainWindow.h"
@@ -243,6 +244,69 @@ private slots:
         w.resize(960,664);QTest::qWait(120);verifyBounds(w);capture(w,"paired-frozen-960x664");
         wave->endSession();
         qDebug("PAIRED_PREVIEW input_axis=%.5f output_axis=%.5f ratio=%.1f difference=%.2f",inputAxis,outputAxis,inputAxis/outputAxis,difference);
+    }
+
+    void motionParameterValuesRemainVisible()
+    {
+        MainWindow window; window.resize(1120,724); window.show();
+        QComboBox *mode=window.findChild<QComboBox *>("mode");
+        mode->setCurrentIndex(mode->findData("audio"));
+        QComboBox *algorithm=window.findChild<QComboBox *>("algorithm");
+        algorithm->setCurrentIndex(algorithm->findData("motion"));
+        QSpinBox *period=window.findChild<QSpinBox *>("motionPeriod");
+        QSpinBox *bearing=window.findChild<QSpinBox *>("motionBearing");
+        QSlider *periodSlider=window.findChild<QSlider *>("motionPeriodSlider");
+        QSlider *bearingSlider=window.findChild<QSlider *>("motionBearingSlider");
+        QComboBox *trajectory=window.findChild<QComboBox *>("motionTrajectory");
+        QTest::qWait(60);
+        QCOMPARE(period->text(),QString("12 s"));
+        QCOMPARE(bearing->text(),QString::fromUtf8("0°"));
+        capture(window,"motion-values-initial-1120x724");
+        for(int size=0;size<2;++size){
+            window.resize(size?960:1120,size?664:724);
+            for(int path=0;path<5;++path){
+                trajectory->setCurrentIndex(path); QTest::qWait(20);
+                for(int endpoint=0;endpoint<2;++endpoint){
+                    periodSlider->setValue(endpoint?60:4);
+                    bearingSlider->setValue(endpoint?359:0);
+                    QCOMPARE(period->value(),endpoint?60:4);
+                    QCOMPARE(bearing->value(),endpoint?359:0);
+                    QSpinBox *spins[]={period,bearing};
+                    for(int i=0;i<2;++i){
+                        QSpinBox *spin=spins[i]; if(!spin->isVisibleTo(&window))continue;
+                        QLineEdit *editor=spin->findChild<QLineEdit *>(); QVERIFY(editor);
+                        QCOMPARE(editor->displayText(),spin->text());
+                        QStyleOptionFrame option; option.initFrom(editor);
+                        QRect content=editor->style()->subElementRect(QStyle::SE_LineEditContents,&option,editor);
+                        const QMargins margins=editor->textMargins();
+                        content.adjust(margins.left(),margins.top(),-margins.right(),-margins.bottom());
+                        const int required=editor->fontMetrics().boundingRect(editor->displayText()).width()+4;
+                        QVERIFY2(content.width()>=required,qPrintable(QString("%1 text='%2' content=%3 required=%4")
+                            .arg(spin->objectName(),editor->displayText()).arg(content.width()).arg(required)));
+                        const QImage image=editor->grab().toImage(); int ink=0;
+                        const QRect inside=content.adjusted(1,2,-1,-2).intersected(image.rect());
+                        for(int y=inside.top();y<=inside.bottom();++y)for(int x=inside.left();x<=inside.right();++x){
+                            const QColor pixel=image.pixelColor(x,y);
+                            if(pixel.blue()>pixel.red()+20&&pixel.red()<100)++ink;
+                        }
+                        QVERIFY2(ink>3,qPrintable(spin->objectName()+" has no painted value"));
+                    }
+                }
+                verifyBounds(window);
+                capture(window,QString("motion-values-path-%1-%2").arg(path).arg(size?"960x664":"1120x724"));
+            }
+        }
+        trajectory->setCurrentIndex(0); period->setValue(12); bearing->setValue(180);
+        QCOMPARE(periodSlider->value(),12); QCOMPARE(bearingSlider->value(),180);
+        QCOMPARE(period->text(),QString("12 s"));
+        QCOMPARE(bearing->text(),QString::fromUtf8("180°"));
+        // Numeric entry still drives the slider and normal spin-box validation.
+        QLineEdit *periodEdit=period->findChild<QLineEdit *>();
+        periodEdit->setFocus(); periodEdit->selectAll(); QTest::keyClicks(periodEdit,"24");
+        QTest::keyClick(periodEdit,Qt::Key_Return); QCOMPARE(period->value(),24); QCOMPARE(periodSlider->value(),24);
+        QLineEdit *bearingEdit=bearing->findChild<QLineEdit *>();
+        bearingEdit->setFocus(); bearingEdit->selectAll(); QTest::keyClicks(bearingEdit,"270");
+        QTest::keyClick(bearingEdit,Qt::Key_Return); QCOMPARE(bearing->value(),270); QCOMPARE(bearingSlider->value(),270);
     }
 
     void invalidCaptureEnvironmentBeforeLoading()
