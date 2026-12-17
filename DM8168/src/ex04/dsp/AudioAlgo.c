@@ -66,10 +66,7 @@ Int AudioAlgo_setParams(AudioAlgoContext *ctx, const AudioAlgoParams *params)
     if (!APP_ALGO_MODE_IS_VALID(params->mode) || params->mode>APP_ALGO_MODE_DUAL) {
         return (-1);
     }
-    if (((params->mode == AUDIO_ALGO_MODE_SPATIAL_40E045) ||
-         (params->mode == AUDIO_ALGO_MODE_SPATIAL_60E250) ||
-         (params->mode == AUDIO_ALGO_MODE_DUAL_60_40) ||
-         (params->mode == AUDIO_ALGO_MODE_SPATIAL) ||
+    if (((params->mode == AUDIO_ALGO_MODE_SPATIAL) ||
          (params->mode == AUDIO_ALGO_MODE_DUAL)) &&
             ((ctx->config.sampleRate != DSP_SPATIAL_SAMPLE_RATE) ||
              (ctx->config.channels != 2) ||
@@ -173,35 +170,6 @@ Int AudioAlgo_process(AudioAlgoContext *ctx, AudioAlgoFrame *frame)
     else if ((frame->channels != 2) || (frame->bitDepth != 16) ||
             (frame->outputPcm == NULL)) {
         status = -1;
-    }
-    else if (algorithmMode == AUDIO_ALGO_MODE_SPATIAL_40E045) {
-        if (frame->sampleRate != DSP_SPATIAL_SAMPLE_RATE) {
-            status = -1;
-        }
-        else {
-            status = dsp_spatial_process_inplace(&ctx->spatialState,
-                    frame->outputPcm, (int)frame->frameCount,
-                    DSP_SPATIAL_DIRECTION_40E045);
-        }
-    }
-    else if (algorithmMode == AUDIO_ALGO_MODE_SPATIAL_60E250) {
-        if (frame->sampleRate != DSP_SPATIAL_SAMPLE_RATE) {
-            status = -1;
-        }
-        else {
-            status = dsp_spatial_process_inplace(&ctx->spatialState,
-                    frame->outputPcm, (int)frame->frameCount,
-                    DSP_SPATIAL_DIRECTION_60E250);
-        }
-    }
-    else if (algorithmMode == AUDIO_ALGO_MODE_DUAL_60_40) {
-        if (frame->sampleRate != DSP_SPATIAL_SAMPLE_RATE) {
-            status = -1;
-        }
-        else {
-            status = dsp_spatial_process_dual_inplace(&ctx->spatialState,
-                    frame->outputPcm, (int)frame->frameCount);
-        }
     }
     else if (algorithmMode == AUDIO_ALGO_MODE_SPATIAL) {
         status = dsp_spatial_process_inplace(&ctx->spatialState,

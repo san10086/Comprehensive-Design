@@ -17,9 +17,9 @@ render() {
     name=$1; input=$2; shift 2
     ./run-rpe.sh file --input "$FIXTURES/$input" --output "$RESULTS/$name.wav" "$@" > "$RESULTS/$name.log" 2>&1
 }
-render single40 input.wav --algo spatial40
-render single60 input.wav --algo spatial60
-render dual dual-input.wav --algo dual4060
+render single-a input.wav --algo spatial --elevation 0 --azimuth 0
+render single-b input.wav --algo spatial --elevation 0 --azimuth 90
+render dual dual-input.wav --algo dual --a-elevation 0 --a-azimuth 270 --b-elevation 0 --b-azimuth 90
 render generic input.wav --algo spatial --elevation -40 --azimuth 45
 render generic-dual dual-input.wav --algo dual --a-elevation -40 --a-azimuth 45 --b-elevation 90 --b-azimuth 0
 sh ./checksums.sh files "$RESULTS/"*.wav > "$RESULTS/output-HASHES" 2> "$RESULTS/output-hash-tool.log"

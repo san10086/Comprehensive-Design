@@ -39,7 +39,7 @@ int main(int argc, char **argv)
         }
         assert(position == 512);
     }
-    assert(hrirLoadConfig(&packet, argv[1], APP_ALGO_MODE_SPATIAL, HRIR_DIRECTION_CODE(40,45), -1) == 0);
+    assert(hrirLoadConfig(&packet, argv[1], APP_ALGO_MODE_SPATIAL, kHrirDirections[0].code, -1) == 0);
     assert(rpe_spatial_configure(one, &packet, sizeof(packet)) == 0);
     assert(rpe_spatial_configure(two, &packet, sizeof(packet)) == 0);
     memset(input, 0, sizeof(input)); input[0]=input[1]=8192;
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
         assert(rpe_spatial_configure(one, &bad, sizeof(bad)) < 0);
     }
     {
-        const int retired[] = {2,3,4,5,8};
+        const int retired[] = {2,3,4,5,6,7,8,9};
         int j;
         for (j=0; j<(int)(sizeof(retired)/sizeof(retired[0])); ++j) {
             assert(hrirLoadConfig(&bad, argv[1], retired[j], -1, -1) < 0);

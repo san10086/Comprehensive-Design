@@ -159,7 +159,7 @@ int main(void) {
 
     params = Module.audioAlgo.params;
     {
-        const int retired[] = {2,3,4,5,8};
+        const int retired[] = {2,3,4,5,6,7,8,9};
         int i;
         for (i=0; i<(int)(sizeof(retired)/sizeof(retired[0])); ++i) {
             params.mode = (UInt32)retired[i];

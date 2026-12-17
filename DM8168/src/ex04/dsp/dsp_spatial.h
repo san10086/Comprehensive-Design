@@ -9,9 +9,6 @@
 #define DSP_SPATIAL_HISTORY_LENGTH    (DSP_SPATIAL_HRIR_LENGTH - 1)
 #define DSP_SPATIAL_MAX_BLOCK_FRAMES  1024
 
-#define DSP_SPATIAL_DIRECTION_40E045  HRIR_DIRECTION_CODE(40, 45)
-#define DSP_SPATIAL_DIRECTION_60E250  HRIR_DIRECTION_CODE(60, 250)
-
 typedef struct {
     /* A 512-sample prefix includes one guard before the 511-sample history. */
     int16_t samples[DSP_SPATIAL_HRIR_LENGTH + DSP_SPATIAL_MAX_BLOCK_FRAMES];
@@ -55,13 +52,6 @@ int dsp_spatial_process_inplace(DspSpatialState *state, int16_t *stereoPcm,
 int dsp_spatial_process_motion_float(DspSpatialState *state, const int16_t *pcm,
         int frames, const int16_t bank[][2][512], int directions, const float *position, float *out,
         int *fadeRemaining, int advanceFade);
-
-/*
- * Treat input left as source A at 60e250 and input right as source B at
- * 40e045. Render both independent sources to one binaural stereo output.
- */
-int dsp_spatial_process_dual_inplace(DspSpatialState *state,
-        int16_t *stereoPcm, int frameCount);
 
 /* Generic dual renderer; directions use HRIR_DIRECTION_CODE(elevation, azimuth). */
 int dsp_spatial_process_dual_directions_inplace(DspSpatialState *state,

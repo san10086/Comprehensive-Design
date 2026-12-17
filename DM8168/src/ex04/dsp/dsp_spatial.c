@@ -222,13 +222,6 @@ int dsp_spatial_process_motion_float(DspSpatialState *state, const int16_t *pcm,
     return 0;
 }
 
-int dsp_spatial_process_dual_inplace(DspSpatialState *state,
-        int16_t *pcm, int frames)
-{
-    return dsp_spatial_process_dual_directions_inplace(state, pcm, frames,
-            DSP_SPATIAL_DIRECTION_60E250, DSP_SPATIAL_DIRECTION_40E045);
-}
-
 int dsp_spatial_process_dual_directions_inplace(DspSpatialState *state,
         int16_t *pcm, int frames, int directionA, int directionB)
 {

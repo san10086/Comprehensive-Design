@@ -28,7 +28,7 @@ def fix_file(name,text):
     digest=hashlib.sha256(text.encode()).hexdigest()
     # Current v5 documentation already includes the PCM repair. Preserve this
     # reviewed revision instead of replacing it with the historical payload.
-    if name=='PROTOCOL.md' and digest=='0b897950519d1aed90c4ddaa7aae62233bded4ca8d723802e015eb3d81119f35':
+    if name=='PROTOCOL.md' and digest=='3a7be6af74559571994f4a9210c529e2a1d2e7b38e997edd9af055ad6f4e34bd':
         return text
     if digest==item['after_sha256']: return text
     if digest!=item['before_sha256']:

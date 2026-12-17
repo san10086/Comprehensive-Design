@@ -180,9 +180,28 @@ leave:
     return status;
 }
 
-static int test_dual(const char *left40Path, const char *right40Path,
-        const char *left60Path, const char *right60Path,
-        int directionA, int directionB, int legacy)
+static int parse_direction_from_path(const char *path, int *direction)
+{
+    const char *slash = strrchr(path, '/');
+    const char *backslash = strrchr(path, '\\');
+    const char *base = path;
+    char ear = '\0', tail = '\0';
+    int elevation = 0, azimuth = 0;
+
+    if (slash && (!backslash || slash > backslash)) base = slash + 1;
+    else if (backslash) base = backslash + 1;
+    if (sscanf(base, "%c%de%da.wa%c", &ear, &elevation, &azimuth, &tail) != 4 ||
+            (ear != 'L' && ear != 'l' && ear != 'R' && ear != 'r') ||
+            (tail != 'v' && tail != 'V')) {
+        return -1;
+    }
+    *direction = HRIR_DIRECTION_CODE(elevation, azimuth);
+    return 0;
+}
+
+static int test_dual(const char *leftBPath, const char *rightBPath,
+        const char *leftAPath, const char *rightAPath,
+        int directionA, int directionB)
 {
     WavPcm16 left40 = {0};
     WavPcm16 right40 = {0};
@@ -206,12 +225,12 @@ static int test_dual(const char *left40Path, const char *right40Path,
     char error[ERROR_SIZE];
     int status = 1;
 
-    if ((wav_pcm16_read(left40Path, &left40, error, sizeof(error)) < 0) ||
-            (wav_pcm16_read(right40Path, &right40,
+    if ((wav_pcm16_read(leftBPath, &left40, error, sizeof(error)) < 0) ||
+            (wav_pcm16_read(rightBPath, &right40,
                     error, sizeof(error)) < 0) ||
-            (wav_pcm16_read(left60Path, &left60,
+            (wav_pcm16_read(leftAPath, &left60,
                     error, sizeof(error)) < 0) ||
-            (wav_pcm16_read(right60Path, &right60,
+            (wav_pcm16_read(rightAPath, &right60,
                     error, sizeof(error)) < 0)) {
         fprintf(stderr, "DSP spatial dual selftest: cannot read HRIR: %s\n",
                 error);
@@ -273,9 +292,7 @@ static int test_dual(const char *left40Path, const char *right40Path,
         if (count > TEST_INPUT_FRAMES - offset) {
             count = TEST_INPUT_FRAMES - offset;
         }
-        int result = legacy ? dsp_spatial_process_dual_inplace(&dspState,
-                    actual + (2u * offset), (int)count) :
-                dsp_spatial_process_dual_directions_inplace(&dspState,
+        int result = dsp_spatial_process_dual_directions_inplace(&dspState,
                     actual + (2u * offset), (int)count, directionA, directionB);
         if (result < 0) {
             fprintf(stderr, "DSP spatial dual selftest: processing failed\n");
@@ -322,7 +339,8 @@ leave:
     return status;
 }
 
-static int test_saturation(const char *leftPath, const char *rightPath)
+static int test_saturation(const char *leftPath, const char *rightPath,
+        int direction)
 {
     WavPcm16 left = {0}, right = {0};
     DspSpatialState state;
@@ -344,7 +362,7 @@ static int test_saturation(const char *leftPath, const char *rightPath)
         memcpy(actual, input, sizeof(input));
         dsp_spatial_reset(&state);
         if (dsp_spatial_process_inplace(&state, actual, 512,
-                    DSP_SPATIAL_DIRECTION_40E045) < 0) goto leave;
+                    direction) < 0) goto leave;
         for (n = 0; n < 1024; n++) {
             if (expected[n] == INT16_MAX || expected[n] == INT16_MIN) clipped++;
             if (abs((int)actual[n] - expected[n]) > DSP_FIR_MAX_ERROR_LSB) goto leave;
@@ -373,7 +391,7 @@ static int test_saturation(const char *leftPath, const char *rightPath)
     dsp_spatial_reset(&state);
     memcpy(actual, input, sizeof(input));
     if (dsp_spatial_process_dual_directions_inplace(&state, actual, 512,
-                DSP_SPATIAL_DIRECTION_40E045, DSP_SPATIAL_DIRECTION_40E045) < 0) goto leave;
+                direction, direction) < 0) goto leave;
     for (n = 0; n < 1024; n++) {
         if (abs((int)actual[n] - expected[n]) > DSP_DUAL_MAX_ERROR_LSB) goto leave;
     }
@@ -391,9 +409,9 @@ static int test_cache_transitions(void)
     DspSpatialState used, fresh;
     int16_t block[128], expected[128];
     int i, step;
-    const int a = DSP_SPATIAL_DIRECTION_60E250;
-    const int b = DSP_SPATIAL_DIRECTION_40E045;
-    const int c = HRIR_DIRECTION_CODE(-40, 45);
+    const int a = kHrirDirections[0].code;
+    const int b = kHrirDirections[HRIR_DIRECTION_COUNT / 2].code;
+    const int c = kHrirDirections[HRIR_DIRECTION_COUNT - 1].code;
     dsp_spatial_reset(&used);
     for (step = 0; step < 5; step++) {
         for (i = 0; i < 128; i++) block[i] = expected[i] = (int16_t)(i * 79 - 5000);
@@ -443,9 +461,9 @@ static int test_catalog(const char *source)
             if (catalog_path(otherLeft, sizeof(otherLeft), source, other, 'L') < 0 ||
                     catalog_path(otherRight, sizeof(otherRight), source, other, 'R') < 0) return 1;
             if (test_dual(otherLeft, otherRight, left, right,
-                        kHrirDirections[i].code, kHrirDirections[other].code, 0) ||
+                        kHrirDirections[i].code, kHrirDirections[other].code) ||
                     test_dual(left, right, left, right,
-                        kHrirDirections[i].code, kHrirDirections[i].code, 0)) return 1;
+                        kHrirDirections[i].code, kHrirDirections[i].code)) return 1;
         }
     }
     printf("DSP full catalog PASS: %d directions, variable blocks, tails, generic dual\n",
@@ -455,21 +473,26 @@ static int test_catalog(const char *source)
 
 int main(int argc, char **argv)
 {
+    int dirA = -1, dirB = -1;
     if (argc == 3 && strcmp(argv[1], "--catalog") == 0) return test_catalog(argv[2]);
     if (argc != 5) {
-        fprintf(stderr, "Usage: %s L40 R40 L60 R60\n", argv[0]);
+        fprintf(stderr, "Usage: %s L_A R_A L_B R_B\n", argv[0]);
         return 1;
     }
-    if (test_pair(argv[1], argv[2], DSP_SPATIAL_DIRECTION_40E045) != 0) {
+    if (parse_direction_from_path(argv[1], &dirA) < 0 ||
+            parse_direction_from_path(argv[3], &dirB) < 0) {
+        fprintf(stderr, "DSP spatial selftest: cannot parse direction from filename\n");
         return 1;
     }
-    if (test_pair(argv[3], argv[4], DSP_SPATIAL_DIRECTION_60E250) != 0) {
+    if (test_pair(argv[1], argv[2], dirA) != 0) {
         return 1;
     }
-    if (test_dual(argv[1], argv[2], argv[3], argv[4],
-                DSP_SPATIAL_DIRECTION_60E250, DSP_SPATIAL_DIRECTION_40E045, 1) != 0) {
+    if (test_pair(argv[3], argv[4], dirB) != 0) {
         return 1;
     }
-    if (test_saturation(argv[1], argv[2])) return 1;
+    if (test_dual(argv[1], argv[2], argv[3], argv[4], dirB, dirA) != 0) {
+        return 1;
+    }
+    if (test_saturation(argv[1], argv[2], dirA)) return 1;
     return 0;
 }

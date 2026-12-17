@@ -84,10 +84,7 @@ extern "C" {
 
 #define APP_ALGO_MODE_PASSTHROUGH   0
 #define APP_ALGO_MODE_SWAP_STEREO   1
-#define APP_ALGO_MODE_SPATIAL_40E045 6
-#define APP_ALGO_MODE_SPATIAL_60E250 7
-/* 8 retired: former mirror orbit is removed. */
-#define APP_ALGO_MODE_DUAL_60_40    9
+/* 6, 7, 8, 9 retired: legacy fixed-direction spatial and mirror orbit modes are removed. */
 #define APP_ALGO_MODE_SPATIAL       10
 #define APP_ALGO_MODE_DUAL          11
 #define APP_ALGO_MODE_ROOM          12
@@ -98,12 +95,12 @@ extern "C" {
 #define APP_ALGO_MODE_IS_ROOM(mode) \
         ((mode) == APP_ALGO_MODE_ROOM || (mode) == APP_ALGO_MODE_ROOM_DUAL || APP_ALGO_MODE_IS_MOTION(mode))
 
-/* Retired mode IDs 2, 3, 4, 5 and 8 remain invalid; other IDs stay stable. */
+/* Retired mode IDs 2, 3, 4, 5, 6, 7, 8 and 9 remain invalid; other IDs stay stable. */
 #define APP_ALGO_MODE_IS_VALID(mode) \
         (((mode) == APP_ALGO_MODE_PASSTHROUGH) || \
          ((mode) == APP_ALGO_MODE_SWAP_STEREO) || \
-         (((mode) >= APP_ALGO_MODE_SPATIAL_40E045) && \
-          ((mode) <= APP_ALGO_MODE_MAX) && (mode) != 8))
+         (((mode) >= APP_ALGO_MODE_SPATIAL) && \
+          ((mode) <= APP_ALGO_MODE_MAX)))
 
 /* program's shared region number */
 #define SHARED_REGION_1         0x1

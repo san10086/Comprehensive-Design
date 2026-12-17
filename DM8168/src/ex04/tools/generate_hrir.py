@@ -47,10 +47,6 @@ def read_library(source):
     for angles, pair in pairs.items():
         if set(pair) != {"L", "R"}:
             raise ValueError("Missing left/right pair for " + str(angles))
-    # These directions are required by the existing compatibility commands.
-    for angles in ((40, 45), (60, 250)):
-        if angles not in pairs:
-            raise ValueError("Missing compatibility direction: " + str(angles))
     return dict(sorted(pairs.items())), ignored
 
 

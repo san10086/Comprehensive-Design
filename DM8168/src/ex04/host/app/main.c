@@ -301,10 +301,7 @@ int main(int argc, char *argv[])
     }
 
     if ((strcmp(mode, "smoke") == 0) &&
-            ((algorithmMode == APP_ALGO_MODE_SPATIAL_40E045) ||
-             (algorithmMode == APP_ALGO_MODE_SPATIAL_60E250) ||
-             (algorithmMode == APP_ALGO_MODE_DUAL_60_40) ||
-             (algorithmMode == APP_ALGO_MODE_SPATIAL) ||
+            ((algorithmMode == APP_ALGO_MODE_SPATIAL) ||
              (algorithmMode == APP_ALGO_MODE_DUAL) || APP_ALGO_MODE_IS_ROOM(algorithmMode))) {
         printf("main: spatial modes require 44100-Hz file or audio mode\n");
         return (1);
@@ -1219,13 +1216,13 @@ static void printUsage(const char *prog)
     printf("       --a-distance 1.0..8.0 --b-distance 1.0..8.0 (dual).\n");
     printf("  New spatial/dual angles must match an entry in directions; no interpolation.\n");
     printf("  %s [DSP] smoke [passthrough|swap]\n", prog);
-    printf("  %s [DSP] audio [seconds] [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]\n", prog);
+    printf("  %s [DSP] audio [seconds] [output.wav] [passthrough|swap]\n", prog);
     printf("  %s [DSP] record output.wav [seconds]\n", prog);
-    printf("  %s [DSP] file input.wav [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]\n", prog);
+    printf("  %s [DSP] file input.wav [output.wav] [passthrough|swap]\n", prog);
     printf("  %s smoke [passthrough|swap]\n", prog);
-    printf("  %s audio [seconds] [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]\n", prog);
+    printf("  %s audio [seconds] [output.wav] [passthrough|swap]\n", prog);
     printf("  %s record output.wav [seconds]\n", prog);
-    printf("  %s file input.wav [output.wav] [passthrough|swap|spatial40|spatial60|dual4060]\n", prog);
+    printf("  %s file input.wav [output.wav] [passthrough|swap]\n", prog);
 }
 
 static int parseAlgorithmMode(const char *text, int *algorithmMode)
@@ -1248,24 +1245,6 @@ static int parseAlgorithmMode(const char *text, int *algorithmMode)
             (strcmp(text, "1") == 0)) {
         mode = APP_ALGO_MODE_SWAP_STEREO;
     }
-    else if ((strcmp(text, "spatial40") == 0) ||
-            (strcmp(text, "spatial_40e045") == 0) ||
-            (strcmp(text, "40e045") == 0) ||
-            (strcmp(text, "6") == 0)) {
-        mode = APP_ALGO_MODE_SPATIAL_40E045;
-    }
-    else if ((strcmp(text, "spatial60") == 0) ||
-            (strcmp(text, "spatial_60e250") == 0) ||
-            (strcmp(text, "60e250") == 0) ||
-            (strcmp(text, "7") == 0)) {
-        mode = APP_ALGO_MODE_SPATIAL_60E250;
-    }
-    else if ((strcmp(text, "dual4060") == 0) ||
-            (strcmp(text, "dual_60_40") == 0) ||
-            (strcmp(text, "dual") == 0) ||
-            (strcmp(text, "9") == 0)) {
-        mode = APP_ALGO_MODE_DUAL_60_40;
-    }
     else if (strcmp(text, "motion") == 0) { mode = APP_ALGO_MODE_MOTION; }
     else if (strcmp(text, "room") == 0) mode = APP_ALGO_MODE_ROOM;
     else if (strcmp(text, "room-dual") == 0) mode = APP_ALGO_MODE_ROOM_DUAL;
@@ -1284,12 +1263,6 @@ static const char *algorithmModeName(int algorithmMode)
             return "passthrough";
         case APP_ALGO_MODE_SWAP_STEREO:
             return "swap";
-        case APP_ALGO_MODE_SPATIAL_40E045:
-            return "spatial40";
-        case APP_ALGO_MODE_SPATIAL_60E250:
-            return "spatial60";
-        case APP_ALGO_MODE_DUAL_60_40:
-            return "dual4060";
         case APP_ALGO_MODE_SPATIAL:
             return "spatial";
         case APP_ALGO_MODE_DUAL:

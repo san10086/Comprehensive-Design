@@ -294,11 +294,14 @@ class EngineTest(unittest.TestCase):
         self.assertGreater(final['history_resets'],0)
     def test_config_hrir_modes_and_transition(self):
         _,replies,waves,final=self.run_engine('1 hello\n5 2 watch /tmp/wave\n'
-                '35 3 set 10 46845 -1\n180 4 set 11 46845 54250\n'
-                '340 5 set 6 -1 -1\n500 6 stop\n',EX04_ENGINE_INPUT_INTERVAL_US=100000)
+                '35 3 set 10 32400 -1\n180 4 set 11 32400 32490\n'
+                '340 5 set 1 -1 -1\n420 6 set 6 -1 -1\n430 7 set 7 -1 -1\n'
+                '440 8 set 9 -1 -1\n500 9 stop\n',EX04_ENGINE_INPUT_INTERVAL_US=100000)
         applied=[r for r in replies if r['event']=='applied']
-        self.assertEqual([r['mode'] for r in applied],[10,11,6])
-        self.assertEqual(final['mode'],6)
+        self.assertEqual([r['mode'] for r in applied],[10,11,1])
+        for rejected_id in (6,7,8):
+            self.assertTrue(any(r['id']==rejected_id and r['event']=='invalid_request' for r in replies))
+        self.assertEqual(final['mode'],1)
         self.assertEqual(final['history_resets'],3)
         # The first output sample at each reset holds the previous block's
         # last sample; initial constant passthrough input is exactly known.
@@ -311,7 +314,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(final['playback_xruns'],1)
     def test_rejected_hrir_busy_and_cancel(self):
         with tempfile.TemporaryDirectory(dir=BUILD) as empty:
-            _,replies,_,final=self.run_engine('1 hello\n30 2 set 10 46845 -1\n150 3 stop\n',
+            _,replies,_,final=self.run_engine('1 hello\n30 2 set 10 32400 -1\n150 3 stop\n',
                                              EX04_HRIR_ROOT=empty)
             self.assertTrue(any(r['event']=='hrir_rejected' for r in replies))
             self.assertEqual(final['mode'],0)
@@ -339,6 +342,8 @@ class EngineTest(unittest.TestCase):
         self.assertIsNone(final)
     def test_cli_check_and_rejection(self):
         for args,code in [(['--check'],0),(['--check','--mode','3'],2),
+                          (['--check','--mode','6'],2),(['--check','--mode','7'],2),
+                          (['--check','--mode','9'],2),
                           (['--check','--mode','10','--a','123'],2),
                           (['--check','--timeout-ms','0'],2),
                           (['--check','--startup-timeout-ms','0'],2),

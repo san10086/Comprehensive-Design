@@ -104,16 +104,8 @@ int hrirLoadConfig(RpeSpatialConfig *p, const char *root, int mode, int a, int b
     int pairs = 0, source;
     if (!p || !root || !APP_ALGO_MODE_IS_VALID(mode)) return -1;
     if(APP_ALGO_MODE_IS_MOTION(mode)) { a=HRIR_DIRECTION_CODE(0,0); b=-1; }
-    if (mode == APP_ALGO_MODE_SPATIAL_40E045)
-        a = HRIR_DIRECTION_CODE(40,45);
-    else if (mode == APP_ALGO_MODE_SPATIAL_60E250) a = HRIR_DIRECTION_CODE(60,250);
-    else if (mode == APP_ALGO_MODE_DUAL_60_40) {
-        a = HRIR_DIRECTION_CODE(60,250); b = HRIR_DIRECTION_CODE(40,45);
-    }
-    if (mode == APP_ALGO_MODE_DUAL || mode == APP_ALGO_MODE_DUAL_60_40 ||
-            mode == APP_ALGO_MODE_ROOM_DUAL) pairs = 2;
-    else if (mode == APP_ALGO_MODE_SPATIAL || mode == APP_ALGO_MODE_SPATIAL_40E045 ||
-            mode == APP_ALGO_MODE_SPATIAL_60E250 ||
+    if (mode == APP_ALGO_MODE_DUAL || mode == APP_ALGO_MODE_ROOM_DUAL) pairs = 2;
+    else if (mode == APP_ALGO_MODE_SPATIAL ||
             mode == APP_ALGO_MODE_ROOM || APP_ALGO_MODE_IS_MOTION(mode)) pairs = 1;
     memset(p, 0, sizeof(*p));
     p->magic = RPE_SPATIAL_MAGIC; p->version = RPE_SPATIAL_VERSION;

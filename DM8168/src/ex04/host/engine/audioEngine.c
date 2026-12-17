@@ -224,7 +224,7 @@ static int validMode(int mode, int a, int b)
     if(APP_ALGO_MODE_IS_MOTION(mode)) return a==HRIR_DIRECTION_CODE(0,0) && b==-1;
     if (mode==APP_ALGO_MODE_SPATIAL || mode==APP_ALGO_MODE_ROOM) return hrir_direction_index(a)>=0 && b==-1;
     if (mode==APP_ALGO_MODE_DUAL || mode==APP_ALGO_MODE_ROOM_DUAL) return hrir_direction_index(a)>=0 && hrir_direction_index(b)>=0;
-    return APP_ALGO_MODE_IS_VALID(mode) && mode<=APP_ALGO_MODE_DUAL_60_40 &&
+    return (mode==APP_ALGO_MODE_PASSTHROUGH || mode==APP_ALGO_MODE_SWAP_STEREO) &&
             a==-1 && b==-1;
 }
 static int motionNumbers(const char *text, int values[13])
