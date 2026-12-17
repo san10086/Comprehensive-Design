@@ -1,0 +1,5 @@
+DM8168 spatial40 Q15, 44100 Hz, 512 taps
+Frames=221011, samples=442022, tail=511 frames
+Max error (LSB) L=0 R=0 total=0
+Body max=0, tail max=0, mean absolute error=0.000000000 LSB
+Nonzero=0, over tolerance(1 LSB)=0, PASS
