@@ -3,6 +3,7 @@
 #include "../../shared/RpeSpatialProtocol.h"
 typedef struct {
     const char *remoteProcName;
+    const char *hrirSet;
     int frameBytes, bufferBytes, sampleRate, channels, bitDepth;
     int algorithmMode, ringSlots, directionA, directionB;
     int roomPreset, distanceA, distanceB;

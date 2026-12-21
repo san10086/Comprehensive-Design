@@ -21,7 +21,7 @@ class PosixTest(unittest.TestCase):
         build()
         cls.binary=BUILD/'engine_posix'
         sources=['host/app/main.c','host/engine/audioEngine.c','host/engine/engineIo.c',
-                 'host/engine/engineCli.c','host/rpe/rpeDsp.c','host/rpe/hrirLoader.c',
+                 'host/engine/engineCli.c','host/rpe/rpeDsp.c','host/rpe/hrirLoader.c','host/rpe/hrirCatalog.c',
                  'host/audio/audioWav.c','dsp/rpe/sphdec1_copy.c','dsp/rpe/RpeSpatial.c',
                  'dsp/dsp_spatial.c','dsp/dsp_room.c', 'dsp/dsp_motion.c','tests/rpe/mock_transport.c','tests/rpe/mock_audio.c',
                  'tests/rpe/mock_alsa.c']

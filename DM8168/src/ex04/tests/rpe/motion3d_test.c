@@ -52,21 +52,29 @@ static void config(RpeSpatialConfig *p,const RpeMotionBank *bank,int trajectory)
 }
 static void loader(const char *root,RpeMotionBank *bank)
 {
+    HrirCatalog *cat=malloc(sizeof(*cat));
     RpeSpatialConfig direct,corners[4];
     int16_t pair[2][512];
-    int i,ear,k;
+    int i,ear,k,upperEl=0;
+    assert(cat && hrirCatalogLoad(cat,root)==0);
     assert(hrirLoadMotionBank(bank,root)==0);
     assert(bank->directions==120 && bank->bytes==245780 && bank->checksum==rpe_motion_checksum(bank));
     for(i=0;i<4;++i) {
         int elevation=i==0 ? 40 : i==2 ? -40 : 0;
-        assert(hrirLoadConfig(&direct,root,APP_ALGO_MODE_SPATIAL,HRIR_DIRECTION_CODE(elevation,i*90),-1)==0);
-        assert(!memcmp(bank->hrir[72+i*6],direct.hrir[0],sizeof(pair)));
+        int code=HRIR_DIRECTION_CODE(elevation,i*90);
+        if(hrirCatalogFind(cat,code)>=0) {
+            assert(hrirLoadConfig(&direct,root,APP_ALGO_MODE_SPATIAL,code,-1)==0);
+            assert(!memcmp(bank->hrir[72+i*6],direct.hrir[0],sizeof(pair)));
+        }
     }
-    assert(hrirLoadInterpolated(root,0,-45,pair)<0);
+    assert(hrirLoadInterpolated(root,0,(float)(cat->minElevation-5),pair)<0);
+    assert(hrirLoadInterpolated(root,0,(float)(cat->maxElevation+5),pair)<0);
     assert(hrirLoadInterpolated(root,NAN,0,pair)<0);
-    assert(hrirLoadInterpolated(root,2.5f,5,pair)==0);
+    for(i=0;i<cat->count;++i) if(cat->directions[i].elevation>0) { upperEl=cat->directions[i].elevation; break; }
+    assert(upperEl>0);
+    assert(hrirLoadInterpolated(root,2.5f,(float)upperEl*0.5f,pair)==0);
     for(i=0;i<4;++i) assert(hrirLoadConfig(&corners[i],root,APP_ALGO_MODE_SPATIAL,
-                HRIR_DIRECTION_CODE(i/2*10,i%2*5),-1)==0);
+                HRIR_DIRECTION_CODE(i/2*upperEl,i%2*5),-1)==0);
     for(ear=0;ear<2;++ear) for(k=0;k<512;++k) {
         int sum=0,want;
         for(i=0;i<4;++i) sum+=corners[i].hrir[0][ear][k];
@@ -75,6 +83,7 @@ static void loader(const char *root,RpeMotionBank *bank)
     }
     assert(memcmp(bank->hrir[72],bank->hrir[0],sizeof(pair)));
     assert(memcmp(bank->hrir[96],bank->hrir[0],sizeof(pair)));
+    free(cat);
 }
 static void partition(const RpeMotionBank *bank)
 {

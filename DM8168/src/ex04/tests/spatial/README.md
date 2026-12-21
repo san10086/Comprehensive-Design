@@ -199,22 +199,17 @@ This must report an exact zero-LSB match.
 
 ## DSP integration
 
-The verified algorithm provides generic spatial modes plus three compatibility modes:
+The verified algorithm provides generic spatial modes:
 
 - `--algo spatial --elevation E --azimuth A`: exact selection from the generated catalog
 - `--algo dual --a-elevation E --a-azimuth A --b-elevation E --b-azimuth A`:
   independent input left/right sources at two selected directions, 0.5 gain each
 
-- `spatial40`: `L40e045a.wav` + `R40e045a.wav`
-- `spatial60`: `L60e250a.wav` + `R60e250a.wav`
-- `dual4060`: independent input left at `60e250` plus independent input right
-  at `40e045`, mixed with 0.5 gain per source
-
 `make test` also compiles `dsp/dsp_spatial.c` with GCC and compares its
 C674x Q15 FIR processing against the direct scalar reference above.
 This checks embedded coefficients, variable block boundaries, input history,
 rounding and saturation. Single-source checks require 0 LSB error.
-The legacy dual reference rounds each source separately, allowing 3 LSB;
+The dual reference rounds each source separately, allowing 3 LSB;
 `fir_external_selftest` independently checks raw mixed convolution with 0 LSB
 error, including full-scale inputs and cancellation. Production mixing rounds
 and saturates once after summing both sources at equal weight.
@@ -222,23 +217,20 @@ and saturates once after summing both sources at equal weight.
 After rebuilding and deploying the ARM/DSP project, test a WAV file with:
 
 ```sh
-./run.sh file input.wav dsp_40.wav spatial40
-./run.sh file input.wav dsp_60.wav spatial60
-./run.sh file dual_footsteps.wav dsp_dual.wav dual4060
+./run.sh file --input input.wav --output dsp_single.wav --algo spatial --elevation 0 --azimuth 0
+./run.sh file --input dual_footsteps.wav --output dsp_dual.wav --algo dual --a-elevation 0 --a-azimuth 270 --b-elevation 0 --b-azimuth 90
 ```
 
 Then test the real-time path with headphones:
 
 ```sh
-./run.sh audio 10 spatial40
-./run.sh audio 10 spatial60
-./run.sh audio 10 dual4060
+./run.sh audio --seconds 10 --algo spatial --elevation 0 --azimuth 0
+./run.sh audio --seconds 10 --algo dual --a-elevation 0 --a-azimuth 270 --b-elevation 0 --b-azimuth 90
 ```
 
-Spatial modes require stereo PCM16 at 44100 Hz. `spatial40` and `spatial60`
-average each input frame to mono. `dual4060` instead preserves both
-input channels: left is source A at `60e250`, and right is source B at
-`40e045`. The real-time and file pipelines keep their original frame count and
+Spatial modes require stereo PCM16 at 44100 Hz. `spatial` averages each input
+frame to mono. `dual` instead preserves both input channels: left is source A
+and right is source B. The real-time and file pipelines keep their original frame count and
 therefore do not append the
 511-frame finite-file tail produced by the offline renderer.
 

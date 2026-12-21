@@ -8,13 +8,15 @@ RPE 握手／配置为 v5，本文控制及波形 JSON envelope 保持 v1。
 ## 进程入口
 
 ```
-./run-rpe.sh engine --seconds 0 --mode 6 --socket /tmp/ex04-engine.sock
+./run-rpe.sh hrir-sets
+./run-rpe.sh directions --hrir ku100
+./run-rpe.sh engine --seconds 0 --hrir ku100 --mode 10 --a 32400 --socket /tmp/ex04-engine.sock
 ./app_host_rpe engine-ctl /tmp/ex04-engine.sock status
-./app_host_rpe engine-ctl /tmp/ex04-engine.sock set 10 46845 -1
+./app_host_rpe engine-ctl /tmp/ex04-engine.sock set 10 32490 -1
 ./app_host_rpe engine-ctl /tmp/ex04-engine.sock stop
 ```
 
-`--seconds` 为 0..2147，0 表示持续运行；默认模式 0。可用 `--capture` / `--playback`
+`--seconds` 为 0..2147，0 表示持续运行；默认模式 0。可用 `--hrir NAME`（如 `mit_kemar`、`ku100`，默认 `mit_kemar`）指定本次会话使用的 HRIR 库（会话级选择，运行中保持不变）。可用 `--capture` / `--playback`
 选择 ALSA 设备（默认 `default`），`--timeout-ms` 为 100..30000，默认 2000。
 初始化单独使用 `--startup-timeout-ms`（100..60000，默认 15000），
 给任务一 SDK 的 DSP 队列发现等待（最多约 9.9 秒）留出余量；不放宽运行中调用的超时。
@@ -24,14 +26,13 @@ RPE 握手／配置为 v5，本文控制及波形 JSON envelope 保持 v1。
 | 模式 | 参数 |
 |---|---|
 | 0 直通、1 交换 | A=B=-1 |
-| 6 spatial40、7 spatial60、9 dual4060（兼容入口） | A=B=-1；使用各自固定方向 |
 | 10 spatial | A 为合法方向码，B=-1 |
 | 11 dual | A、B 均为合法方向码；左右输入分别作为两个声源 |
 | 12 room、13 room-dual | 方向规则同单／双源，额外提供房间和距离；使用 set-room |
 | 14 motion | 轨迹决定方向；启动使用运动选项，运行中使用 set-motion |
 
-模式 2、3、4、5 已退役，模式 8 orbit 停用；倍速计算和所有入口均已移除。方向码为 `360*(elevation+90)+azimuth`，必须在
-`directions` 输出的 710 项内。例如 40e045 为 46845，60e250 为 54250。
+模式 2、3、4、5、6、7、8、9 已退役；倍速计算、旧固定方向兼容入口及 orbit 均已移除。方向码为 `360*(elevation+90)+azimuth`，必须在
+当前选中 HRIR 库的 `directions --hrir <NAME>` 输出项内（如 `mit_kemar` 710 项、`ku100` 578 项）。例如 0e000 为 32400，0e090 为 32490。
 `set` 每次提供完整配置，不继承未提供字段。
 
 ## 控制数据报

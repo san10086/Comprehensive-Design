@@ -2,7 +2,6 @@
 import importlib.util
 from pathlib import Path
 import re
-import shutil
 import tempfile
 import unittest
 import wave
@@ -20,8 +19,8 @@ class GeneratorTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.source = self.root / "source with spaces"
         self.source.mkdir()
-        for name in ("L40e045a.wav", "R40e045a.wav", "L60e250a.wav", "R60e250a.wav"):
-            shutil.copyfile(ROOT / "assets/hrir/original" / name, self.source / name)
+        self.fixture("L10e000a.wav")
+        self.fixture("R10e000a.wav")
 
     def fixture(self, name, rate=44100, channels=1, width=2, count=512):
         path = self.source / name
@@ -50,6 +49,8 @@ class GeneratorTest(unittest.TestCase):
         self.fixture("elev-40/R-40e045a.wav")
         pairs = GEN.generate(self.source, self.root)
         self.assertIn((-40, 45), pairs)
+        self.assertNotIn((40, 45), pairs)
+        self.assertNotIn((60, 250), pairs)
         before = {name: (self.root / name).read_bytes() for name in GEN.render(pairs)}
         GEN.generate(self.source, self.root)
         self.assertEqual(before, {name: (self.root / name).read_bytes() for name in before})

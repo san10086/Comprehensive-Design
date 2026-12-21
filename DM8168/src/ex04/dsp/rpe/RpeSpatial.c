@@ -40,26 +40,16 @@ int rpe_spatial_configure(RpeSpatial *self, const void *packet, size_t bytes)
             c->bytes != sizeof(*c) || c->sampleRate != 44100 ||
             c->channels != 2 || c->bitDepth != 16 || c->taps != 512 ||
             c->checksum != rpe_spatial_checksum(c)) return -1;
-    dual = c->mode == APP_ALGO_MODE_DUAL || c->mode == APP_ALGO_MODE_DUAL_60_40 ||
-            c->mode == APP_ALGO_MODE_ROOM_DUAL;
+    dual = c->mode == APP_ALGO_MODE_DUAL || c->mode == APP_ALGO_MODE_ROOM_DUAL;
     spatial = dual || c->mode == APP_ALGO_MODE_SPATIAL ||
-            c->mode == APP_ALGO_MODE_SPATIAL_40E045 ||
-            c->mode == APP_ALGO_MODE_SPATIAL_60E250 ||
             c->mode == APP_ALGO_MODE_ROOM || APP_ALGO_MODE_IS_MOTION(c->mode);
     if (!APP_ALGO_MODE_IS_VALID(c->mode)) return -1;
     if(APP_ALGO_MODE_IS_MOTION(c->mode) && (!self->motionReady || !motion_valid(&c->motion))) return -1;
     if (c->roomPreset > RPE_ROOM_HALL || c->distanceA < 10 || c->distanceA > 80 ||
             c->distanceB < 10 || c->distanceB > 80) return -1;
     if (c->pairs != (uint32_t)(spatial ? (dual ? 2 : 1) : 0)) return -1;
-    if (spatial && (hrir_direction_index((int)c->directionA) < 0 ||
-            (dual && hrir_direction_index((int)c->directionB) < 0))) return -1;
-    if (c->mode == APP_ALGO_MODE_SPATIAL_40E045 &&
-            c->directionA != DSP_SPATIAL_DIRECTION_40E045) return -1;
-    if (c->mode == APP_ALGO_MODE_SPATIAL_60E250 &&
-            c->directionA != DSP_SPATIAL_DIRECTION_60E250) return -1;
-    if (c->mode == APP_ALGO_MODE_DUAL_60_40 &&
-            (c->directionA != DSP_SPATIAL_DIRECTION_60E250 ||
-             c->directionB != DSP_SPATIAL_DIRECTION_40E045)) return -1;
+    if (spatial && (c->directionA >= 360u * 181u ||
+            (dual && c->directionB >= 360u * 181u))) return -1;
     preserve = self->configured && APP_ALGO_MODE_IS_ROOM(c->mode) &&
             c->mode == self->config.mode && c->directionA == self->config.directionA &&
             c->directionB == self->config.directionB &&

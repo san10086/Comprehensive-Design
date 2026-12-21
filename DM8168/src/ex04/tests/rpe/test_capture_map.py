@@ -83,7 +83,7 @@ class CaptureMapTest(unittest.TestCase):
             for setting in ['0', '1', 'invalid']:
                 output = Path(directory)/(setting+'.wav')
                 p = subprocess.run([str(self.app), 'file', '--input', str(ROOT/'tests/spatial/input.wav'),
-                                    '--output', str(output), '--algo', 'spatial40'],
+                                    '--output', str(output), '--algo', 'spatial', '--elevation', '0', '--azimuth', '0'],
                                    env=self.environment(setting), capture_output=True, text=True, timeout=8)
                 self.assertEqual(p.returncode, 0, p.stdout+p.stderr)
                 self.assertNotIn('CAPTURE_MAPPING', p.stdout)

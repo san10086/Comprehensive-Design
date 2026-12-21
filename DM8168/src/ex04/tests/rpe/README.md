@@ -2,8 +2,8 @@
 
 ## Unified spatial controls and removed speed mode (2026-12-10)
 
-`test_rpe.py` rejects all removed speed aliases in smoke/file/audio commands;
-`core_test.c` rejects retired mode 3 in the HRIR loader and checksummed DSP
+`test_rpe.py` rejects all removed speed and legacy fixed-direction aliases in smoke/file/audio commands;
+`core_test.c` rejects retired modes 2, 3, 4, 5, 6, 7, 8 and 9 in the HRIR loader and checksummed DSP
 configuration. Qt tests cover the two spatial choices with integrated room and
 distance controls, file mapping to `room`/`room-dual`, engine modes 12/13 and
 configuration acknowledgements. Legacy CLI spatial modes remain numerical

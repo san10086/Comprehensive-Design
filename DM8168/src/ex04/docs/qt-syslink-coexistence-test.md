@@ -267,14 +267,14 @@ cat /proc/meminfo > "$LOGDIR/meminfo-after-cycles.txt"
 
 ```sh
 run_checked_cycle audio-pass audio 10 passthrough
-run_checked_cycle audio-space audio 10 spatial40
-run_checked_cycle audio-long audio 600 spatial40
+run_checked_cycle audio-space audio --seconds 10 --algo spatial --elevation 0 --azimuth 0
+run_checked_cycle audio-long audio --seconds 600 --algo spatial --elevation 0 --azimuth 0
 ```
 
 空间模式需要实际协商的配置为 44100 Hz、双声道、16 bit。也可先用符合格式的 WAV 排除声卡因素：
 
 ```sh
-run_checked_cycle file-space file input.wav "$LOGDIR/spatial-output.wav" spatial40
+run_checked_cycle file-space file --input input.wav --output "$LOGDIR/spatial-output.wav" --algo spatial --elevation 0 --azimuth 0
 ```
 
 指定输出文件的 `file` 模式是离线渲染，不播放，不能证明实时性。

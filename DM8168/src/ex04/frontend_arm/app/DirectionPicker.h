@@ -11,6 +11,7 @@ public:
     SoundDirection direction() const;
     bool isValid() const;
     void setDirection(const SoundDirection &direction);
+    void reloadDirections();
 signals:
     void changed();
 private slots:

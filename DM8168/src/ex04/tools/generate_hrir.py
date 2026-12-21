@@ -47,11 +47,15 @@ def read_library(source):
     for angles, pair in pairs.items():
         if set(pair) != {"L", "R"}:
             raise ValueError("Missing left/right pair for " + str(angles))
-    # These directions are required by the existing compatibility commands.
-    for angles in ((40, 45), (60, 250)):
-        if angles not in pairs:
-            raise ValueError("Missing compatibility direction: " + str(angles))
     return dict(sorted(pairs.items())), ignored
+
+
+def render_catalog_text(pairs):
+    lines = []
+    for elevation, azimuth in pairs:
+        code = 360 * (elevation + 90) + azimuth
+        lines.append("%d %d %d\n" % (elevation, azimuth, code))
+    return "".join(lines)
 
 
 def render(pairs):
@@ -87,6 +91,20 @@ def render(pairs):
             "dsp/dsp_spatial_coefficients.inc": "".join(coefficients)}
 
 
+def generate_catalog_file(source, check=False):
+    pairs, ignored = read_library(source)
+    content = render_catalog_text(pairs)
+    path = source / "catalog.txt"
+    if check:
+        if not path.exists() or path.read_text(encoding="utf-8") != content:
+            raise ValueError("Generated catalog is stale: " + str(path) + "; run tools/generate_hrir.py --catalog-only --source " + str(source))
+    else:
+        path.write_bytes(content.encode("utf-8"))
+    print("HRIR catalog %s: %s (%d directions)" %
+          ("check PASS" if check else "generated", source.name, len(pairs)))
+    return pairs, ignored
+
+
 def generate(source, root, check=False):
     pairs, ignored = read_library(source)
     outputs = render(pairs)  # Validate the entire library before any writes.
@@ -109,9 +127,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--catalog-only", action="store_true",
+                        help="Generate or check <source>/catalog.txt without modifying embedded C headers")
+    parser.add_argument("--all-sets", action="store_true",
+                        help="Generate or check catalog.txt for every HRIR set under assets/hrir")
     args = parser.parse_args()
     try:
-        generate(args.source, ROOT, args.check)
+        if args.all_sets:
+            hrir_root = ROOT / "assets" / "hrir"
+            for subdir in sorted(hrir_root.iterdir()):
+                if subdir.is_dir() and subdir.name != "original":
+                    generate_catalog_file(subdir, args.check)
+        elif args.catalog_only:
+            generate_catalog_file(args.source, args.check)
+        else:
+            generate(args.source, ROOT, args.check)
+            if args.source.resolve() == DEFAULT_SOURCE.resolve():
+                generate_catalog_file(DEFAULT_SOURCE, args.check)
+                ku100 = ROOT / "assets" / "hrir" / "ku100"
+                if ku100.is_dir():
+                    generate_catalog_file(ku100, args.check)
     except (OSError, ValueError) as error:
         print("HRIR error: " + str(error), file=sys.stderr)
         return 1

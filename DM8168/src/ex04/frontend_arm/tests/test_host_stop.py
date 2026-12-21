@@ -177,7 +177,7 @@ class HostStopTest(unittest.TestCase):
             ["file", "--input", "in.wav"],
             ["record", "--output", "out.wav", "--seconds", "0"],
             ["smoke", "--algo", "swap"],
-            ["audio", "0", "spatial40"], ["file", "in.wav", "out.wav", "dual"],
+            ["audio", "0", "swap"], ["file", "in.wav", "out.wav", "swap"],
         ]
         for args in valid:
             with self.subTest(args=args):
@@ -206,6 +206,12 @@ class HostStopTest(unittest.TestCase):
             ["audio", "--algo", "speed2"], ["record", "--algo", "swap", "--output", "out.wav"],
             ["file", "--input", "in.wav", "--unknown", "x"],
             ["file", "--input", "in.wav", "--algo", "dual", "--a-elevation", "0", "--a-azimuth", "0"],
+            ["audio", "0", "out.wav", "spatial40"],
+            ["audio", "--algo", "spatial40"],
+            ["file", "in.wav", "out.wav", "dual"],
+            ["file", "--input", "in.wav", "--algo", "spatial40"],
+            ["file", "--input", "in.wav", "--algo", "spatial60"],
+            ["file", "--input", "in.wav", "--algo", "dual4060"],
         ]
         for args in invalid:
             with self.subTest(args=args):

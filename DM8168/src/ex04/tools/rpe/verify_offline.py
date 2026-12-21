@@ -13,9 +13,9 @@ import struct
 import sys
 import wave
 
-CASES = [('single40', 'spatial40', (40, 45), None, 0),
-         ('single60', 'spatial60', (60, 250), None, 0),
-         ('dual', 'dual4060', (60, 250), (40, 45), 0),
+CASES = [('single-a', 'spatial', (0, 0), None, 0),
+         ('single-b', 'spatial', (0, 90), None, 0),
+         ('dual', 'dual', (0, 270), (0, 90), 0),
          ('generic', 'spatial', (-40, 45), None, 0),
          ('generic-dual', 'dual', (-40, 45), (90, 0), 0)]
 def f32(v): return struct.unpack('<f', struct.pack('<f', v))[0]

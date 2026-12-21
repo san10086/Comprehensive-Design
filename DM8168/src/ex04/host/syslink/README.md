@@ -68,10 +68,8 @@ the data size in 16 bits.
 
 The paired DSP code in `dsp/Server.c` selects the algorithm through
 `cfg.algorithmMode`. Supported modes are `APP_ALGO_MODE_PASSTHROUGH`,
-`APP_ALGO_MODE_SWAP_STEREO`, `APP_ALGO_MODE_SPATIAL_40E045`,
-`APP_ALGO_MODE_SPATIAL_60E250`, `APP_ALGO_MODE_DUAL_60_40`,
-`APP_ALGO_MODE_SPATIAL`, and `APP_ALGO_MODE_DUAL`.
-Retired IDs 2, 3, 4, 5 and 8 are invalid; speed processing has been removed.
+`APP_ALGO_MODE_SWAP_STEREO`, `APP_ALGO_MODE_SPATIAL`, and `APP_ALGO_MODE_DUAL`.
+Retired IDs 2, 3, 4, 5, 6, 7, 8 and 9 are invalid; speed processing and legacy fixed-direction modes have been removed.
 The unified Qt spatial choices use RPE room modes 12/13, not this comparison backend.
 
 The processing contract is still the same Notify/SharedRegion protocol.

@@ -35,11 +35,14 @@ class RpeTest(unittest.TestCase):
         if failure: env['EX04_MOCK_FAIL'] = failure
         return subprocess.run([str(self.binary), *map(str, arguments)], env=env,
                               capture_output=True, text=True, timeout=15)
-    def file_args(self, name='input.wav', output='single40.wav', algo='spatial40'):
-        return ['file', '--input', self.fixtures/name, '--output', self.results/output, '--algo', algo]
+    def file_args(self, name='input.wav', output='single-a.wav', algo='spatial', direction=(0, 0)):
+        args = ['file', '--input', self.fixtures/name, '--output', self.results/output, '--algo', algo]
+        if algo == 'spatial' and direction is not None:
+            args += ['--elevation', str(direction[0]), '--azimuth', str(direction[1])]
+        return args
     def test_reference_modes(self):
         for name, mode, a, b, tolerance in verify.CASES:
-            args = self.file_args('dual-input.wav' if b else 'input.wav', name+'.wav', mode)
+            args = self.file_args('dual-input.wav' if b else 'input.wav', name+'.wav', mode, direction=None)
             if mode == 'spatial': args += ['--elevation', str(a[0]), '--azimuth', str(a[1])]
             if mode == 'dual': args += ['--a-elevation', str(a[0]), '--a-azimuth', str(a[1]), '--b-elevation', str(b[0]), '--b-azimuth', str(b[1])]
             p = self.run_app(args)
@@ -80,15 +83,33 @@ class RpeTest(unittest.TestCase):
     def test_removed_speed_commands_are_rejected(self):
         for alias in ['speed2', 'speed_x2', '2x', '3']:
             for args in [['smoke', alias], ['smoke', '--algo', alias],
-                         self.file_args(algo=alias), ['audio', '--algo', alias]]:
+                         self.file_args(algo=alias, direction=None), ['audio', '--algo', alias]]:
                 with self.subTest(args=args):
                     p = self.run_app(args)
                     self.assertNotEqual(p.returncode, 0, p.stdout+p.stderr)
                     self.assertNotIn('RPE configured:', p.stdout)
 
+    def test_removed_fixed_direction_commands_are_rejected(self):
+        aliases = ['spatial40', 'spatial_40e045', '40e045', '6',
+                   'spatial60', 'spatial_60e250', '60e250', '7',
+                   'dual4060', 'dual_60_40', '9']
+        for alias in aliases:
+            for args in [['smoke', alias], ['smoke', '--algo', alias],
+                         self.file_args(algo=alias, direction=None), ['audio', '--algo', alias]]:
+                with self.subTest(args=args):
+                    p = self.run_app(args)
+                    self.assertNotEqual(p.returncode, 0, p.stdout+p.stderr)
+                    self.assertNotIn('RPE configured:', p.stdout)
+        for args in [['file', self.fixtures/'input.wav', self.results/'rejected.wav', 'dual'],
+                     ['audio', '0', self.results/'rejected.wav', 'dual']]:
+            with self.subTest(args=args):
+                p = self.run_app(args)
+                self.assertNotEqual(p.returncode, 0, p.stdout+p.stderr)
+                self.assertNotIn('RPE configured:', p.stdout)
+
     def test_short_blocks_and_tail(self):
         _, _, data = verify.read_wav(self.fixtures/'input.wav')
-        h = verify.pair(self.root, (40,45))
+        h = verify.pair(self.root, (0, 0))
         for frames in [1,17,511,512,1023,1024,1025]:
             with self.subTest(frames=frames):
                 verify.write_wav(self.fixtures/'short.wav', data[:frames*2])
@@ -114,12 +135,12 @@ class RpeTest(unittest.TestCase):
         self.assertNotIn('finite tail=',p.stdout)
     def test_runtime_coefficients_and_reject_malformed_hrir(self):
         root=self.directory/'hrir'
-        (root/'elev40').mkdir(parents=True,exist_ok=True)
+        (root/'elev0').mkdir(parents=True,exist_ok=True)
         for ear in ['L','R']:
-            shutil.copy2(self.root/'elev40'/('%s40e045a.wav'%ear),root/'elev40')
+            shutil.copy2(self.root/'elev0'/('%s0e000a.wav'%ear),root/'elev0')
         p=self.run_app(self.file_args(output='original.wav'),root=root)
         self.assertEqual(p.returncode,0,p.stdout+p.stderr)
-        path=root/'elev40/L40e045a.wav'
+        path=root/'elev0/L0e000a.wav'
         raw=bytearray(path.read_bytes())
         # Use wave to locate/replace coefficients without assuming source header layout.
         import wave
@@ -135,14 +156,14 @@ class RpeTest(unittest.TestCase):
     def test_same_file_is_rejected(self):
         path=self.fixtures/'input.wav'
         original=path.read_bytes()
-        p=self.run_app(['file','--input',path,'--output',path,'--algo','spatial40'])
+        p=self.run_app(['file','--input',path,'--output',path,'--algo','spatial','--elevation','0','--azimuth','0'])
         self.assertNotEqual(p.returncode,0)
         self.assertEqual(path.read_bytes(),original)
     def test_compare_negative_controls(self):
         for name, *_ in verify.CASES:
             shutil.copy2(self.fixtures/(name+'-reference.wav'),self.results/(name+'.wav'))
         with contextlib.redirect_stdout(io.StringIO()): self.assertTrue(verify.compare(self.fixtures,self.results,None))
-        path=self.results/'single40.wav'
+        path=self.results/(verify.CASES[0][0]+'.wav')
         _,_,data=verify.read_wav(path)
         verify.write_wav(path,data[:-2]); self.assertFalse(self.quiet_compare())
         verify.write_wav(path,[*data,0,0]); self.assertFalse(self.quiet_compare())
@@ -153,9 +174,66 @@ class RpeTest(unittest.TestCase):
             return verify.compare(self.fixtures,self.results,None)
     def test_core_all_directions_and_validation(self):
         binary=BUILD/('core_test.exe' if os.name=='nt' else 'core_test')
-        sources=['tests/rpe/core_test.c','host/rpe/hrirLoader.c','host/audio/audioWav.c',
+        sources=['tests/rpe/core_test.c','host/rpe/hrirLoader.c','host/rpe/hrirCatalog.c','host/audio/audioWav.c',
                  'dsp/rpe/RpeSpatial.c','dsp/dsp_spatial.c','dsp/dsp_room.c', 'dsp/dsp_motion.c']
         subprocess.run([os.environ.get('CC','gcc'),'-std=c99','-O2','-Wall','-Wextra','-Werror',
                         '-DEX04_EXTERNAL_HRIR',*[str(ROOT/s) for s in sources],'-lm','-o',str(binary)],check=True)
         subprocess.run([str(binary),str(self.root)],check=True,timeout=60)
+
+    def test_multi_hrir_ku100_and_heterogeneous_grid(self):
+        hrir_parent = ROOT / 'assets/hrir'
+        p = self.run_app(['hrir-sets'], root=hrir_parent)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        lines = [line.strip() for line in p.stdout.splitlines()]
+        self.assertIn('mit_kemar', lines)
+        self.assertIn('ku100', lines)
+
+        p = self.run_app(['directions', '--hrir', 'ku100'], root=hrir_parent)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('HRIR directions: 578', p.stdout)
+        self.assertIn('-75 0 5400', p.stdout)
+        self.assertNotIn('-40 45 18045', p.stdout)
+
+        # KU100-only elevation (-75, 0) renders offline to exact Q15 reference.
+        out_ku = self.results / 'ku100-neg75.wav'
+        p = self.run_app(['file', '--hrir', 'ku100', '--input', self.fixtures / 'input.wav',
+                          '--output', out_ku, '--algo', 'spatial', '--elevation', '-75', '--azimuth', '0'],
+                         root=hrir_parent)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        _, _, src = verify.read_wav(self.fixtures / 'input.wav')
+        mono = [verify.trunc(src[2 * i] + src[2 * i + 1], 2) for i in range(len(src) // 2)]
+        h_ku = verify.pair(hrir_parent / 'ku100', (-75, 0))
+        ears = [verify.fir(mono, ear) for ear in h_ku]
+        expected = [ears[ear][i] for i in range(len(mono) + 511) for ear in range(2)]
+        _, _, actual = verify.read_wav(out_ku, 2, len(mono) + 511)
+        self.assertEqual(max(abs(a - b) for a, b in zip(expected, actual)), 0)
+
+        # Cross-set direction isolation & invalid set name rejection.
+        for bad_args in [
+            ['file', '--hrir', 'mit_kemar', '--input', self.fixtures / 'input.wav', '--algo', 'spatial', '--elevation', '-75', '--azimuth', '0'],
+            ['file', '--hrir', 'ku100', '--input', self.fixtures / 'input.wav', '--algo', 'spatial', '--elevation', '-40', '--azimuth', '45'],
+            ['file', '--hrir', '../etc', '--input', self.fixtures / 'input.wav', '--algo', 'passthrough'],
+            ['file', '--hrir', 'nonexistent', '--input', self.fixtures / 'input.wav', '--algo', 'passthrough'],
+        ]:
+            with self.subTest(bad_args=bad_args):
+                p = self.run_app(bad_args, root=hrir_parent)
+                self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+
+        # Non-5-degree horizontal grid fallback interpolation for motion bank.
+        sparse = self.directory / 'sparse_hrir'
+        for el in (-45, 0, 45):
+            (sparse / ('elev%d' % el)).mkdir(parents=True, exist_ok=True)
+            for az in range(0, 360, 15):
+                for ear in ('L', 'R'):
+                    name = '%s%de%03da.wav' % (ear, el, az)
+                    shutil.copy2(hrir_parent / 'ku100' / ('elev%d' % el) / name,
+                                 sparse / ('elev%d' % el) / name)
+        catalog_lines = ['%d %d %d\n' % (el, az, 360 * (el + 90) + az)
+                         for el in (-45, 0, 45) for az in range(0, 360, 15)]
+        (sparse / 'catalog.txt').write_text(''.join(catalog_lines))
+        p = self.run_app(['file', '--input', self.fixtures / 'input.wav',
+                          '--output', self.results / 'sparse-motion.wav',
+                          '--algo', 'motion', '--trajectory', 'circle', '--period-ms', '4000'],
+                         root=sparse)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 if __name__=='__main__': unittest.main(verbosity=2)

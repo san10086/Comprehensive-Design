@@ -436,6 +436,39 @@ private slots:
         r.mode = "record"; r.outputWav = "record.wav"; r.seconds = 0;
         QCOMPARE(r.arguments(), QStringList() << "record" << "--output" << "record.wav" << "--seconds" << "0");
     }
+    void multiHrirCatalogAndSelection()
+    {
+        const QStringList sets = SoundDirection::availableHrirSets(root_);
+        QVERIFY(sets.contains("mit_kemar"));
+        QVERIFY(sets.contains("ku100"));
+        QVERIFY(SoundDirection::loadCatalog(root_, "ku100"));
+        QCOMPARE(SoundDirection::currentHrirSet(), QString("ku100"));
+        int kuCount = 0;
+        foreach (int e, SoundDirection::elevations()) foreach (int a, SoundDirection::azimuths(e)) {
+            QVERIFY(SoundDirection(e, a).isValid()); ++kuCount;
+        }
+        QCOMPARE(kuCount, 578);
+        QVERIFY(SoundDirection(-75, 0).isValid());
+        QVERIFY(!SoundDirection(-40, 45).isValid());
+        const SoundDirection snapped = SoundDirection::nearestValid(SoundDirection(-40, 45));
+        QVERIFY(snapped.isValid());
+        QCOMPARE(snapped.elevation, -45);
+        QCOMPARE(snapped.azimuth, 45);
+        RunRequest r; r.mode = "file"; r.inputWav = "in.wav"; r.algorithm = "spatial";
+        r.hrirSet = "ku100"; r.direction = SoundDirection(-75, 0);
+        QVERIFY(r.validate().isEmpty());
+        QVERIFY(r.arguments().contains("--hrir"));
+        QVERIFY(r.arguments().contains("ku100"));
+        r.mode = "audio";
+        QVERIFY(r.rpeArguments("/tmp/e.sock").contains("--hrir"));
+        QVERIFY(r.rpeArguments("/tmp/e.sock").contains("ku100"));
+        r.hrirSet = "../bad";
+        QVERIFY(!r.validate(false).isEmpty());
+        SoundDirection::resetCatalog();
+        QCOMPARE(SoundDirection::currentHrirSet(), QString("mit_kemar"));
+        QVERIFY(SoundDirection(-40, 45).isValid());
+        QVERIFY(!SoundDirection(-75, 0).isValid());
+    }
     void roomParametersAndLayout()
     {
         RunRequest r; r.mode="file"; r.inputWav="sources.wav"; r.algorithm="spatial";
