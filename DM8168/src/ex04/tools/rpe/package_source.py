@@ -11,7 +11,7 @@ def package(tag, rpe_only=False):
     if not tag or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in tag):
         raise ValueError('tag may contain only letters, digits, - and _')
     paths = {ROOT / name for name in ['README.md', 'makefile', 'products.mak', 'run.sh', '.gitignore',
-             'tools/generate_hrir.py', 'assets/hrir/README.md',
+             'tools/generate_hrir.py', 'tools/import_ku100.py', 'assets/hrir/README.md',
              'docs/README.md', 'docs/空间处理与Qt更新编译打包说明书_XFTP.md',
              'docs/目录与当前实现.md', 'docs/使用手册.md', 'docs/维护与测试.md',
              'docs/new/最终演示架构与任务.md', 'docs/new/任务一_RPE离线渲染实施与验收.md',
@@ -46,8 +46,12 @@ def package(tag, rpe_only=False):
     paths.add(ROOT / 'tests/spatial/input.wav')
     if not rpe_only:
         paths.add(ROOT / 'tests/spatial/output_40e045.wav')
-    for base in ['assets/hrir/mit_kemar', 'assets/hrir/original']:
+    for base in ['assets/hrir/mit_kemar', 'assets/hrir/ku100', 'assets/hrir/original']:
         paths.update((ROOT / base).rglob('*.wav'))
+        for meta in ['catalog.txt', 'ATTRIBUTION.md']:
+            meta_path = ROOT / base / meta
+            if meta_path.is_file():
+                paths.add(meta_path)
     out = ROOT / 'delivery' / ('ex04-source-' + tag + '.tar.gz')
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists(): raise ValueError('archive already exists; choose a new tag')

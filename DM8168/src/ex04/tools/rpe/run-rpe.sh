@@ -7,9 +7,9 @@ LOADER=${EX04_FIRMWARE_LOADER:-firmware_loader}
 export EX04_HRIR_ROOT=${EX04_HRIR_ROOT:-./hrir}
 [ "$#" -gt 0 ] || set -- --help
 case "$1" in
-    directions|--help|-h) exec "$APP" "$@" ;;
+    directions|hrir-sets|--help|-h) exec "$APP" "$@" ;;
     file|smoke|record|engine) ;;
-    *) echo 'RPE runner supports engine, file, smoke, record, directions only' >&2; exit 2 ;;
+    *) echo 'RPE runner supports engine, file, smoke, record, directions, hrir-sets only' >&2; exit 2 ;;
 esac
 for arg in "$@"; do
     [ "$arg" != --check ] || exec "$APP" "$@"

@@ -19,6 +19,9 @@
 
 #include "../../shared/AppCommon.h"
 #include "../../shared/hrir_catalog.h"
+#ifdef EX04_USE_RPE
+#include "../rpe/hrirCatalog.h"
+#endif
 #include "../audio/audioConfig.h"
 #include "../audio/audioCapture.h"
 #include "../audio/audioPlayback.h"
@@ -116,8 +119,26 @@ typedef struct {
 static volatile sig_atomic_t gStopRequested = 0;
 /* Named file/audio CLI options; one pipeline runs in this process. */
 static int gRoomPreset = 1, gDistanceA = 10, gDistanceB = 10;
+static const char *gHrirSet = NULL;
 static CaptureMap gCaptureMap;
 static MotionConfig gMotion;
+#ifdef EX04_USE_RPE
+static int directionAvailable(int code)
+{
+    char dir[1024], setName[HRIR_MAX_SET_NAME];
+    HrirCatalog *cat = (HrirCatalog *)malloc(sizeof(HrirCatalog));
+    int ok = 0;
+    if (!cat) return 0;
+    if (hrirCatalogResolve(getenv("EX04_HRIR_ROOT"), gHrirSet, dir, sizeof(dir),
+                setName, sizeof(setName)) == 0 &&
+            hrirCatalogLoad(cat, dir) == 0 &&
+            hrirCatalogFind(cat, code) >= 0) {
+        ok = 1;
+    }
+    free(cat);
+    return ok;
+}
+#endif
 
 int main(int argc, char *argv[])
 {
@@ -186,13 +207,57 @@ int main(int argc, char *argv[])
         mode = argv[argi++];
     }
 
-    if (strcmp(mode, "directions") == 0) {
+    if (strcmp(mode, "hrir-sets") == 0) {
         if (argi != argc) return (1);
+#ifdef EX04_USE_RPE
+        {
+            char names[32][HRIR_MAX_SET_NAME];
+            int count = hrirCatalogListSets(getenv("EX04_HRIR_ROOT"), names, 32);
+            if (count < 0) return (1);
+            printf("HRIR sets: %d\n", count);
+            for (scan = 0; scan < count; scan++) {
+                printf("%s\n", names[scan]);
+            }
+        }
+#else
+        printf("HRIR sets: 1\nmit_kemar\n");
+#endif
+        return (0);
+    }
+
+    if (strcmp(mode, "directions") == 0) {
+        if (argi + 2 == argc && strcmp(argv[argi], "--hrir") == 0) {
+            gHrirSet = argv[argi + 1];
+            argi += 2;
+        }
+        if (argi != argc) return (1);
+#ifdef EX04_USE_RPE
+        {
+            char dir[1024], setName[HRIR_MAX_SET_NAME];
+            HrirCatalog *cat = (HrirCatalog *)malloc(sizeof(HrirCatalog));
+            if (!cat) return (1);
+            if (hrirCatalogResolve(getenv("EX04_HRIR_ROOT"), gHrirSet, dir, sizeof(dir),
+                        setName, sizeof(setName)) < 0 ||
+                    hrirCatalogLoad(cat, dir) < 0) {
+                free(cat);
+                fprintf(stderr, "main: HRIR catalog unavailable\n");
+                return (1);
+            }
+            printf("HRIR directions: %d (elevation, azimuth, code)\n", cat->count);
+            for (scan = 0; scan < cat->count; scan++) {
+                printf("%d %d %d\n", cat->directions[scan].elevation,
+                        cat->directions[scan].azimuth, cat->directions[scan].code);
+            }
+            free(cat);
+        }
+#else
+        if (gHrirSet && strcmp(gHrirSet, "mit_kemar") != 0) return (1);
         printf("HRIR directions: %d (elevation, azimuth, code)\n", HRIR_DIRECTION_COUNT);
         for (scan = 0; scan < HRIR_DIRECTION_COUNT; scan++) {
             printf("%d %d %d\n", kHrirDirections[scan].elevation,
                     kHrirDirections[scan].azimuth, kHrirDirections[scan].code);
         }
+#endif
         return (0);
     }
 
@@ -316,8 +381,8 @@ int main(int argc, char *argv[])
         printf("main: room modes require the RPE backend\n");
         return 1;
 #else
-        if ((!APP_ALGO_MODE_IS_MOTION(algorithmMode) && hrir_direction_index(directionA) < 0) ||
-                (algorithmMode == APP_ALGO_MODE_ROOM_DUAL && hrir_direction_index(directionB) < 0)) return 1;
+        if ((!APP_ALGO_MODE_IS_MOTION(algorithmMode) && !directionAvailable(directionA)) ||
+                (algorithmMode == APP_ALGO_MODE_ROOM_DUAL && !directionAvailable(directionB))) return 1;
 #endif
     }
 
@@ -344,7 +409,7 @@ int main(int argc, char *argv[])
 #ifdef EX04_ENGINE
             const char *names[7]={"--mode","--a","--b","--room","--distance-a","--distance-b","--seconds"};
             int values[7], i, count=0;
-            char text[7][24], motionText[12][24], *args[40];
+            char text[7][24], motionText[12][24], *args[48];
             const char *motionNames[]={"--trajectory","--period-ms","--radius-tenths","--extent-tenths",
                 "--offset-tenths","--near-tenths","--far-tenths","--bearing","--clockwise","--motion-paused","--restart","--eccentricity-tenths"};
             int motionValues[12];
@@ -354,6 +419,9 @@ int main(int argc, char *argv[])
                 if((i==1 && directionA<0) || (i==2 && directionB<0)) continue;
                 snprintf(text[i],sizeof(text[i]),"%d",values[i]);
                 args[count++]=(char *)names[i]; args[count++]=text[i];
+            }
+            if(gHrirSet && gHrirSet[0]) {
+                args[count++]=(char *)"--hrir"; args[count++]=(char *)gHrirSet;
             }
             if(APP_ALGO_MODE_IS_MOTION(algorithmMode)) {
                 motionValues[0]=gMotion.trajectory; motionValues[1]=gMotion.periodMs; motionValues[2]=gMotion.radius;
@@ -401,6 +469,7 @@ static int runSmokeTest(const char *remoteProcName, int algorithmMode)
     cfg.frameBytes = APP_FRAME_BYTES;
     cfg.bufferBytes = APP_DEFAULT_BUFFER_SIZE;
 #ifdef EX04_USE_RPE
+    cfg.hrirSet = gHrirSet;
     cfg.sampleRate = 44100;
     cfg.channels = 2;
     cfg.bitDepth = 16;
@@ -523,9 +592,13 @@ static int runAudioPipeline(const char *remoteProcName, int durationSec,
     dspCfg.channels = cfg.channels;
     dspCfg.bitDepth = cfg.bitDepth;
     dspCfg.algorithmMode = algorithmMode;
+#ifdef EX04_USE_RPE
+    dspCfg.hrirSet = gHrirSet;
+#endif
     dspCfg.directionA = directionA;
     dspCfg.directionB = directionB;
 #ifdef EX04_USE_RPE
+    dspCfg.hrirSet = gHrirSet;
     dspCfg.roomPreset = gRoomPreset; dspCfg.distanceA = gDistanceA; dspCfg.distanceB = gDistanceB;
     dspCfg.motion=gMotion;
 #endif
@@ -736,9 +809,13 @@ static int runFilePipeline(const char *remoteProcName, const char *fileName,
     dspCfg.channels = wav.channels;
     dspCfg.bitDepth = wav.bitDepth;
     dspCfg.algorithmMode = algorithmMode;
+#ifdef EX04_USE_RPE
+    dspCfg.hrirSet = gHrirSet;
+#endif
     dspCfg.directionA = directionA;
     dspCfg.directionB = directionB;
 #ifdef EX04_USE_RPE
+    dspCfg.hrirSet = gHrirSet;
     dspCfg.roomPreset = gRoomPreset; dspCfg.distanceA = gDistanceA; dspCfg.distanceB = gDistanceB;
     dspCfg.motion=gMotion;
 #endif
@@ -1201,7 +1278,8 @@ static void printUsage(const char *prog)
     printf("  %s engine-tap /path/wave.sock SECONDS [INITIAL_PAUSE_SECONDS]\n",prog);
 #endif
 #endif
-    printf("  %s directions\n", prog);
+    printf("  %s hrir-sets\n", prog);
+    printf("  %s directions [--hrir NAME]\n", prog);
     printf("  %s [DSP] file --input in.wav [--output out.wav] --algo spatial --elevation E --azimuth A\n", prog);
     printf("  %s [DSP] audio [--seconds N] [--output out.wav] --algo spatial --elevation E --azimuth A\n", prog);
     printf("  %s [DSP] file --input sources.wav --algo dual --a-elevation E --a-azimuth A --b-elevation E --b-azimuth A\n", prog);
@@ -1306,6 +1384,7 @@ static int isAppMode(const char *text)
             (strcmp(text, "audio") == 0) ||
             (strcmp(text, "record") == 0) ||
             (strcmp(text, "directions") == 0) ||
+            (strcmp(text, "hrir-sets") == 0) ||
             (strcmp(text, "file") == 0));
 }
 
@@ -1329,25 +1408,26 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
 {
     const char *names[] = {"--input", "--output", "--seconds", "--algo",
         "--elevation", "--azimuth", "--a-elevation", "--a-azimuth",
-        "--b-elevation", "--b-azimuth", "--room", "--distance", "--a-distance", "--b-distance"};
+        "--b-elevation", "--b-azimuth", "--room", "--distance", "--a-distance", "--b-distance",
+        "--hrir"};
     unsigned int seen = 0;
     int angles[6] = {0};
     while (argi < argc) {
         int option;
         const char *value;
-        for (option = 0; option < 14; option++) {
+        for (option = 0; option < 15; option++) {
             if (strcmp(argv[argi], names[option]) == 0) break;
         }
-        if(option==14 && argi+1<argc) {
+        if(option==15 && argi+1<argc) {
             int motionOption=motion_option(&gMotion,argv[argi],argv[argi+1]);
             if(motionOption<0) return -1;
             if(motionOption>0) {
-                unsigned int bit=1u<<(motionOption+13);
+                unsigned int bit=1u<<(motionOption+14);
                 if(seen&bit) return -1;
                 seen|=bit; argi+=2; continue;
             }
         }
-        if ((option == 14) || (seen & (1u << option)) || (++argi >= argc)) {
+        if ((option == 15) || (seen & (1u << option)) || (++argi >= argc)) {
             printf("main: unknown, duplicate, or incomplete option\n");
             return (-1);
         }
@@ -1369,6 +1449,9 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
             else if (!strcmp(value,"small")) gRoomPreset=1;
             else if (!strcmp(value,"hall")) gRoomPreset=2;
             else return -1;
+        }
+        else if (option == 14) {
+            gHrirSet = value;
         }
         else if (option >= 11) {
             int tenths;
@@ -1393,9 +1476,9 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
         return ((*output != NULL) && !(seen & ~6u)) ? 0 : -1;
     }
     else if (strcmp(mode, "smoke") == 0) {
-        if (seen & ~8u) return (-1);
+        if (seen & ~((1u << 3) | (1u << 14))) return (-1);
     }
-    if(!APP_ALGO_MODE_IS_MOTION(*algorithm) && (seen & 0x1ffc000u)) return -1;
+    if(!APP_ALGO_MODE_IS_MOTION(*algorithm) && (seen & 0x07ff8000u)) return -1;
     motion_canonicalize(&gMotion);
     if(APP_ALGO_MODE_IS_MOTION(*algorithm) && !motion_valid(&gMotion)) return -1;
     if(APP_ALGO_MODE_IS_MOTION(*algorithm) && (seen & 0x3800u)) return -1;
@@ -1412,12 +1495,33 @@ static int parseNamedOptions(int argc, char **argv, int argi, const char *mode,
         *directionB = HRIR_DIRECTION_CODE(angles[4], angles[5]);
     }
     else if (seen & 0x3f0u) return (-1);
+#ifdef EX04_USE_RPE
+    if (gHrirSet) {
+        char dir[1024], setName[HRIR_MAX_SET_NAME];
+        if (hrirCatalogResolve(getenv("EX04_HRIR_ROOT"), gHrirSet, dir, sizeof(dir),
+                    setName, sizeof(setName)) < 0) {
+            printf("main: requested HRIR set is unavailable: %s\n", gHrirSet);
+            return (-1);
+        }
+    }
+    if (((*algorithm == APP_ALGO_MODE_SPATIAL) || (*algorithm == APP_ALGO_MODE_DUAL) || (*algorithm == APP_ALGO_MODE_ROOM || *algorithm == APP_ALGO_MODE_ROOM_DUAL)) &&
+            ((!directionAvailable(*directionA)) ||
+             (((*algorithm == APP_ALGO_MODE_DUAL) || (*algorithm == APP_ALGO_MODE_ROOM_DUAL)) && (!directionAvailable(*directionB))))) {
+        printf("main: requested HRIR direction is unavailable; use ./run.sh directions\n");
+        return (-1);
+    }
+#else
+    if (gHrirSet && strcmp(gHrirSet, "mit_kemar") != 0) {
+        printf("main: alternate HRIR sets require the RPE backend\n");
+        return (-1);
+    }
     if (((*algorithm == APP_ALGO_MODE_SPATIAL) || (*algorithm == APP_ALGO_MODE_DUAL) || (*algorithm == APP_ALGO_MODE_ROOM || *algorithm == APP_ALGO_MODE_ROOM_DUAL)) &&
             ((hrir_direction_index(*directionA) < 0) ||
              (((*algorithm == APP_ALGO_MODE_DUAL) || (*algorithm == APP_ALGO_MODE_ROOM_DUAL)) && (hrir_direction_index(*directionB) < 0)))) {
         printf("main: requested HRIR direction is unavailable; use ./run.sh directions\n");
         return (-1);
     }
+#endif
     return (0);
 }
 

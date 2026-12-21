@@ -60,7 +60,7 @@ int main(int argc, char **argv)
         case 2: --bad.bytes; break; case 3: bad.sampleRate=48000; break;
         case 4: bad.channels=1; break; case 5: bad.bitDepth=24; break;
         case 6: bad.taps=511; break; case 7: bad.mode=999; break;
-        case 8: bad.directionA=0; break; case 9: bad.pairs=3; break;
+        case 8: bad.directionA=360u*181u; break; case 9: bad.pairs=3; break;
         }
         bad.checksum=rpe_spatial_checksum(&bad);
         assert(rpe_spatial_configure(one, &bad, sizeof(bad)) < 0);
@@ -76,6 +76,10 @@ int main(int argc, char **argv)
             assert(rpe_spatial_configure(one, &bad, sizeof(bad)) < 0);
         }
     }
+    bad=packet; bad.directionA=(uint32_t)HRIR_DIRECTION_CODE(-75,0);
+    bad.checksum=rpe_spatial_checksum(&bad);
+    assert(rpe_spatial_configure(one, &bad, sizeof(bad)) == 0);
+    assert(rpe_spatial_configure(one, &packet, sizeof(packet)) == 0);
     bad=packet; ++bad.hrir[0][0][0];
     assert(rpe_spatial_configure(one, &bad, sizeof(bad)) < 0);
     assert(rpe_spatial_process(one, input, output, 0) < 0);

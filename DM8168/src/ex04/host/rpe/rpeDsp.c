@@ -28,6 +28,9 @@ static struct {
     RpeSpatialConfig *packet;
     RpeSpatialConfig current;
     RpeMotionBank *motionBank;
+    HrirCatalog *catalog;
+    char hrirDir[1024];
+    char hrirSet[HRIR_MAX_SET_NAME];
     uint32_t motionPhase;
     unsigned int blockClips;
     uint64_t clippedSamples;
@@ -46,6 +49,7 @@ int rpeDspClose(void)
     if (state.output) Memory_free(state.heap, state.output, RPE_SPATIAL_BLOCK_BYTES);
     if (state.packet) Memory_free(state.heap, state.packet, sizeof(*state.packet));
     free(state.motionBank);
+    free(state.catalog);
     if (state.rpeReady) Rpe_deinit();
     if (state.systemReady) System_procDeInit();
     memset(&state, 0, sizeof(state));
@@ -127,8 +131,7 @@ static int sendMotionBank(void)
 int rpeDspConfigure(const RpeRenderConfig *cfg)
 {
     RpeSpatialConfig local;
-    const char *root = getenv("EX04_HRIR_ROOT");
-    if (!state.configured || !cfg) return -1;
+    if (!state.configured || !cfg || !state.catalog) return -1;
     if (cfg->roomPreset < 0 || cfg->roomPreset > 2 || cfg->distanceA < 10 ||
             cfg->distanceA > 80 || cfg->distanceB < 10 || cfg->distanceB > 80) return -2;
     if(APP_ALGO_MODE_IS_MOTION(cfg->mode)) {
@@ -140,7 +143,7 @@ int rpeDspConfigure(const RpeRenderConfig *cfg)
     } else if (APP_ALGO_MODE_IS_ROOM(cfg->mode) && cfg->mode == (int)state.current.mode &&
             cfg->directionA == (int)state.current.directionA &&
             cfg->directionB == (int)state.current.directionB) local=state.current;
-    else if (hrirLoadConfig(&local, root ? root : "hrir", cfg->mode,
+    else if (hrirLoadConfigCatalog(&local, state.hrirDir, state.catalog, cfg->mode,
                 cfg->directionA, cfg->directionB) < 0) return -2;
     local.roomPreset=(uint32_t)cfg->roomPreset;
     local.distanceA=(uint32_t)cfg->distanceA; local.distanceB=(uint32_t)cfg->distanceB;
@@ -162,21 +165,34 @@ int rpeDspInit(const rpeDspConfig *cfg)
             cfg->bufferBytes <= 0 || cfg->bufferBytes > (int)RPE_SPATIAL_BLOCK_BYTES ||
             cfg->bufferBytes % 4) return -1;
     if (!root) root = "hrir";
-    if (hrirLoadConfig(&local, root, cfg->algorithmMode, cfg->directionA, cfg->directionB) < 0)
+    if (hrirCatalogResolve(root, cfg->hrirSet, state.hrirDir, sizeof(state.hrirDir),
+                state.hrirSet, sizeof(state.hrirSet)) < 0)
         return -1;
+    state.catalog = (HrirCatalog *)malloc(sizeof(HrirCatalog));
+    if (!state.catalog || hrirCatalogLoad(state.catalog, state.hrirDir) < 0) {
+        free(state.catalog); state.catalog = NULL; return -1;
+    }
+    if (hrirLoadConfigCatalog(&local, state.hrirDir, state.catalog,
+                cfg->algorithmMode, cfg->directionA, cfg->directionB) < 0) {
+        free(state.catalog); state.catalog = NULL; return -1;
+    }
     if (APP_ALGO_MODE_IS_ROOM(cfg->algorithmMode)) {
         if (cfg->roomPreset < 0 || cfg->roomPreset > 2 || cfg->distanceA < 10 ||
-                cfg->distanceA > 80 || cfg->distanceB < 10 || cfg->distanceB > 80) return -1;
+                cfg->distanceA > 80 || cfg->distanceB < 10 || cfg->distanceB > 80) {
+            free(state.catalog); state.catalog = NULL; return -1;
+        }
         local.roomPreset=(uint32_t)cfg->roomPreset; local.distanceA=(uint32_t)cfg->distanceA;
         local.distanceB=(uint32_t)cfg->distanceB; local.checksum=rpe_spatial_checksum(&local);
     }
     if(APP_ALGO_MODE_IS_MOTION(cfg->algorithmMode)) {
-        if(!motion_valid(&cfg->motion)) return -1;
+        if(!motion_valid(&cfg->motion)) {
+            free(state.catalog); state.catalog = NULL; return -1;
+        }
         local.motion=cfg->motion; local.checksum=rpe_spatial_checksum(&local);
     }
     stage="preload-motion-bank";
     state.motionBank=(RpeMotionBank *)malloc(sizeof(RpeMotionBank));
-    if(!state.motionBank || hrirLoadMotionBank(state.motionBank,root)<0) goto fail;
+    if(!state.motionBank || hrirLoadMotionBankCatalog(state.motionBank, state.hrirDir, state.catalog)<0) goto fail;
     state.maxBytes = cfg->bufferBytes;
     state.tail = local.pairs ? 511 : 0;
     stage = "System_procInit";

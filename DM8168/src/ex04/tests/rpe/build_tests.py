@@ -21,7 +21,7 @@ def build():
                     'int32_t Utils_translateLocalAdrToSystemAdr(Ptr, Ptr *);\n')
     binary = BUILD / ('app_host_mock.exe' if os.name == 'nt' else 'app_host_mock')
     sources = ['host/app/main.c', 'host/rpe/rpeDsp.c', 'host/rpe/hrirLoader.c',
-               'host/audio/audioWav.c', 'dsp/rpe/sphdec1_copy.c',
+               'host/rpe/hrirCatalog.c', 'host/audio/audioWav.c', 'dsp/rpe/sphdec1_copy.c',
                'dsp/rpe/RpeSpatial.c', 'dsp/dsp_spatial.c', 'dsp/dsp_room.c', 'dsp/dsp_motion.c',
                'tests/rpe/mock_transport.c', 'tests/rpe/mock_audio.c']
     subprocess.run([os.environ.get('CC', 'gcc'), '-std=c99', '-O2', '-Wall',

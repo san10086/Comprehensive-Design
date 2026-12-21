@@ -45,6 +45,26 @@ void DirectionPicker::setDirection(const SoundDirection &direction)
     azimuth_->setCurrentIndex(azimuth_->findData(direction.azimuth));
     blockSignals(blocked);if(!blocked)emit changed();
 }
+void DirectionPicker::reloadDirections()
+{
+    const SoundDirection snapped = SoundDirection::nearestValid(direction());
+    const bool blockedSelf = blockSignals(true);
+    const bool blockedEl = elevation_->blockSignals(true);
+    const bool blockedAz = azimuth_->blockSignals(true);
+    elevation_->clear();
+    foreach (int value, SoundDirection::elevations())
+        elevation_->addItem(QString::number(value) + QString::fromUtf8("°"), value);
+    elevation_->setCurrentIndex(elevation_->findData(snapped.elevation));
+    azimuth_->clear();
+    azimuth_->addItem(QString::fromUtf8("选择方位"), -1);
+    foreach (int value, SoundDirection::azimuths(snapped.elevation))
+        azimuth_->addItem(QString::number(value) + QString::fromUtf8("°"), value);
+    azimuth_->setCurrentIndex(azimuth_->findData(snapped.azimuth));
+    azimuth_->blockSignals(blockedAz);
+    elevation_->blockSignals(blockedEl);
+    blockSignals(blockedSelf);
+    if (!blockedSelf) emit changed();
+}
 void DirectionPicker::updateAzimuths()
 {
     const int previous = azimuth_->currentIndex() > 0 ? azimuth_->itemData(azimuth_->currentIndex()).toInt() : -1;

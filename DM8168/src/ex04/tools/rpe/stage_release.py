@@ -64,7 +64,11 @@ def main():
     shutil.copy2(ROOT / 'host/engine/CAPTURE_MAPPING.md', a.output / 'CAPTURE_MAPPING.md')
     shutil.copy2(ROOT / 'host/engine/MOTION_PROTOCOL.md', a.output / 'MOTION_PROTOCOL.md')
     shutil.copy2(ROOT / 'host/engine/ROOM_PROTOCOL.md', a.output / 'ROOM_PROTOCOL.md')
-    shutil.copytree(ROOT / 'assets/hrir/mit_kemar', a.output / 'hrir')
+    hrir_out = a.output / 'hrir'
+    hrir_out.mkdir()
+    for hrir_set in sorted((ROOT / 'assets/hrir').iterdir()):
+        if hrir_set.is_dir() and hrir_set.name != 'original':
+            shutil.copytree(hrir_set, hrir_out / hrir_set.name)
     for name in ['run-rpe.sh', 'board-acceptance.sh', 'board-room-acceptance.sh', 'checksums.sh', 'audio-input-p2.sh', 'audio-output-p4.sh']:
         target = a.output / name
         target.write_bytes((ROOT / 'tools/rpe' / name).read_text(encoding='utf-8-sig').encode('utf-8'))

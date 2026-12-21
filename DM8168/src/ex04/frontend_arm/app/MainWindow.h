@@ -71,6 +71,8 @@ private slots:
     void updateMotionView(int view);
     void browseReport();
     void showReportCase(int index);
+    void hrirSetChanged();
+    void refreshHrirSets();
 private:
     QWidget *buildWavePage();
     QWidget *buildParameterPage();
@@ -92,7 +94,7 @@ private:
     QComboBox *mode_, *algorithm_, *smokeAlgorithm_;
     QLineEdit *directory_, *input_, *output_;
     QSpinBox *seconds_;
-    QComboBox *roomPreset_;
+    QComboBox *roomPreset_, *hrirSet_;
     QSlider *distanceA_, *distanceB_;
     QWidget *roomControls_, *distanceBRow_;
     QWidget *distanceControls_, *motionControls_, *motionCircleRow_, *motionLineRow_, *motionRadialRow_;

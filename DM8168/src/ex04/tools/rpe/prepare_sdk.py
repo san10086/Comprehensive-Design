@@ -156,7 +156,7 @@ def prepare(sdk, output, bios):
     text = replace_assignment(text, 'SRCDIR', directories)
     text = replace_assignment(text, 'INCDIR', '. $(ROOTDIR)/src/include ' + directories)
     text = replace_assignment(text, 'SRCS_a8host',
-        'main.c rpeDsp.c hrirLoader.c audioConfig.c audioCapture.c '
+        'main.c rpeDsp.c hrirLoader.c hrirCatalog.c audioConfig.c audioCapture.c '
         'audioPlayback.c audioWav.c audioEngine.c engineIo.c engineCli.c sysinit_hlos.c')
     # Preserve the SDK's library paths and append the audio/thread dependencies.
     marker = '# Include common make files'

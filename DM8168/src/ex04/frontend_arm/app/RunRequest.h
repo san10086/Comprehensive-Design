@@ -14,6 +14,12 @@ struct SoundDirection
     bool isValid() const;
     static QList<int> elevations();
     static QList<int> azimuths(int elevation);
+    static bool isValidHrirSetName(const QString &name);
+    static QStringList availableHrirSets(const QString &directory);
+    static bool loadCatalog(const QString &directory, const QString &setName);
+    static void resetCatalog();
+    static QString currentHrirSet();
+    static SoundDirection nearestValid(const SoundDirection &target);
 };
 
 struct RunRequest
@@ -22,6 +28,7 @@ struct RunRequest
                    sourceA(0, 270), sourceB(0, 90), roomPreset(1), distanceA(10), distanceB(10), motion(motion_defaults()) {}
     QString mode;
     QString algorithm;
+    QString hrirSet;
     QString inputWav;
     QString outputWav;
     int seconds;

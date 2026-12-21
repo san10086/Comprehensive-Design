@@ -174,9 +174,66 @@ class RpeTest(unittest.TestCase):
             return verify.compare(self.fixtures,self.results,None)
     def test_core_all_directions_and_validation(self):
         binary=BUILD/('core_test.exe' if os.name=='nt' else 'core_test')
-        sources=['tests/rpe/core_test.c','host/rpe/hrirLoader.c','host/audio/audioWav.c',
+        sources=['tests/rpe/core_test.c','host/rpe/hrirLoader.c','host/rpe/hrirCatalog.c','host/audio/audioWav.c',
                  'dsp/rpe/RpeSpatial.c','dsp/dsp_spatial.c','dsp/dsp_room.c', 'dsp/dsp_motion.c']
         subprocess.run([os.environ.get('CC','gcc'),'-std=c99','-O2','-Wall','-Wextra','-Werror',
                         '-DEX04_EXTERNAL_HRIR',*[str(ROOT/s) for s in sources],'-lm','-o',str(binary)],check=True)
         subprocess.run([str(binary),str(self.root)],check=True,timeout=60)
+
+    def test_multi_hrir_ku100_and_heterogeneous_grid(self):
+        hrir_parent = ROOT / 'assets/hrir'
+        p = self.run_app(['hrir-sets'], root=hrir_parent)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        lines = [line.strip() for line in p.stdout.splitlines()]
+        self.assertIn('mit_kemar', lines)
+        self.assertIn('ku100', lines)
+
+        p = self.run_app(['directions', '--hrir', 'ku100'], root=hrir_parent)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('HRIR directions: 578', p.stdout)
+        self.assertIn('-75 0 5400', p.stdout)
+        self.assertNotIn('-40 45 18045', p.stdout)
+
+        # KU100-only elevation (-75, 0) renders offline to exact Q15 reference.
+        out_ku = self.results / 'ku100-neg75.wav'
+        p = self.run_app(['file', '--hrir', 'ku100', '--input', self.fixtures / 'input.wav',
+                          '--output', out_ku, '--algo', 'spatial', '--elevation', '-75', '--azimuth', '0'],
+                         root=hrir_parent)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        _, _, src = verify.read_wav(self.fixtures / 'input.wav')
+        mono = [verify.trunc(src[2 * i] + src[2 * i + 1], 2) for i in range(len(src) // 2)]
+        h_ku = verify.pair(hrir_parent / 'ku100', (-75, 0))
+        ears = [verify.fir(mono, ear) for ear in h_ku]
+        expected = [ears[ear][i] for i in range(len(mono) + 511) for ear in range(2)]
+        _, _, actual = verify.read_wav(out_ku, 2, len(mono) + 511)
+        self.assertEqual(max(abs(a - b) for a, b in zip(expected, actual)), 0)
+
+        # Cross-set direction isolation & invalid set name rejection.
+        for bad_args in [
+            ['file', '--hrir', 'mit_kemar', '--input', self.fixtures / 'input.wav', '--algo', 'spatial', '--elevation', '-75', '--azimuth', '0'],
+            ['file', '--hrir', 'ku100', '--input', self.fixtures / 'input.wav', '--algo', 'spatial', '--elevation', '-40', '--azimuth', '45'],
+            ['file', '--hrir', '../etc', '--input', self.fixtures / 'input.wav', '--algo', 'passthrough'],
+            ['file', '--hrir', 'nonexistent', '--input', self.fixtures / 'input.wav', '--algo', 'passthrough'],
+        ]:
+            with self.subTest(bad_args=bad_args):
+                p = self.run_app(bad_args, root=hrir_parent)
+                self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+
+        # Non-5-degree horizontal grid fallback interpolation for motion bank.
+        sparse = self.directory / 'sparse_hrir'
+        for el in (-45, 0, 45):
+            (sparse / ('elev%d' % el)).mkdir(parents=True, exist_ok=True)
+            for az in range(0, 360, 15):
+                for ear in ('L', 'R'):
+                    name = '%s%de%03da.wav' % (ear, el, az)
+                    shutil.copy2(hrir_parent / 'ku100' / ('elev%d' % el) / name,
+                                 sparse / ('elev%d' % el) / name)
+        catalog_lines = ['%d %d %d\n' % (el, az, 360 * (el + 90) + az)
+                         for el in (-45, 0, 45) for az in range(0, 360, 15)]
+        (sparse / 'catalog.txt').write_text(''.join(catalog_lines))
+        p = self.run_app(['file', '--input', self.fixtures / 'input.wav',
+                          '--output', self.results / 'sparse-motion.wav',
+                          '--algo', 'motion', '--trajectory', 'circle', '--period-ms', '4000'],
+                         root=sparse)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 if __name__=='__main__': unittest.main(verbosity=2)

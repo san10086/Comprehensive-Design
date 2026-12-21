@@ -1,28 +1,207 @@
 #include "RunRequest.h"
 #include "../../shared/hrir_catalog.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTextStream>
+
+namespace {
+struct ActiveCatalog {
+    QList<SoundDirection> entries;
+    QString setName;
+    bool initialized;
+    ActiveCatalog() : setName("mit_kemar"), initialized(false) {}
+};
+
+ActiveCatalog &catalogState()
+{
+    static ActiveCatalog state;
+    if (!state.initialized) {
+        state.entries.clear();
+        for (int i = 0; i < HRIR_DIRECTION_COUNT; ++i)
+            state.entries.append(SoundDirection(kHrirDirections[i].elevation, kHrirDirections[i].azimuth));
+        state.setName = "mit_kemar";
+        state.initialized = true;
+    }
+    return state;
+}
+
+bool hasCatalogContent(const QString &dirPath)
+{
+    return QFileInfo(QDir(dirPath).filePath("catalog.txt")).isFile() ||
+           QFileInfo(QDir(dirPath).filePath("elev0")).isDir();
+}
+
+QString resolveHrirRoot(const QString &directory)
+{
+    if (directory.trimmed().isEmpty()) return QString();
+    const QDir base(directory.trimmed());
+    const QStringList candidates = QStringList()
+        << base.filePath("hrir")
+        << base.filePath("assets/hrir")
+        << base.absolutePath();
+    foreach (const QString &path, candidates) {
+        const QDir d(path);
+        if (!d.exists()) continue;
+        foreach (const QString &entry, d.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (SoundDirection::isValidHrirSetName(entry) && entry != "original" &&
+                    hasCatalogContent(d.filePath(entry)))
+                return d.absolutePath();
+        }
+    }
+    return QString();
+}
+}
+
+bool SoundDirection::isValidHrirSetName(const QString &name)
+{
+    if (name.isEmpty() || name.size() >= 64) return false;
+    for (int i = 0; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+QStringList SoundDirection::availableHrirSets(const QString &directory)
+{
+    QStringList sets;
+    const QString root = resolveHrirRoot(directory);
+    if (!root.isEmpty()) {
+        const QDir d(root);
+        foreach (const QString &entry, d.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            if (isValidHrirSetName(entry) && entry != "original" && hasCatalogContent(d.filePath(entry)))
+                sets.append(entry);
+        }
+    }
+    if (sets.isEmpty()) sets.append("mit_kemar");
+    if (sets.contains("mit_kemar")) {
+        sets.removeAll("mit_kemar");
+        sets.prepend("mit_kemar");
+    }
+    return sets;
+}
+
+void SoundDirection::resetCatalog()
+{
+    ActiveCatalog &state = catalogState();
+    state.entries.clear();
+    for (int i = 0; i < HRIR_DIRECTION_COUNT; ++i)
+        state.entries.append(SoundDirection(kHrirDirections[i].elevation, kHrirDirections[i].azimuth));
+    state.setName = "mit_kemar";
+    state.initialized = true;
+}
+
+QString SoundDirection::currentHrirSet()
+{
+    return catalogState().setName;
+}
+
+bool SoundDirection::loadCatalog(const QString &directory, const QString &setName)
+{
+    const QString target = setName.trimmed().isEmpty() ? QString("mit_kemar") : setName.trimmed();
+    if (!isValidHrirSetName(target)) return false;
+    const QString root = resolveHrirRoot(directory);
+    QString catalogPath;
+    if (!root.isEmpty())
+        catalogPath = QDir(QDir(root).filePath(target)).filePath("catalog.txt");
+    if (catalogPath.isEmpty() || !QFileInfo(catalogPath).isFile()) {
+        if (target == "mit_kemar") {
+            resetCatalog();
+            return true;
+        }
+        return false;
+    }
+    QFile file(catalogPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    QList<SoundDirection> loaded;
+    int prevCode = -1;
+    QTextStream in(&file);
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        if (line.isEmpty() || line.startsWith('#')) continue;
+#if QT_VERSION >= 0x050E00
+        const QStringList parts = line.split(' ', Qt::SkipEmptyParts);
+#else
+        const QStringList parts = line.split(' ', QString::SkipEmptyParts);
+#endif
+        if (parts.size() != 3) return false;
+        bool okE = false, okA = false, okC = false;
+        const int e = parts[0].toInt(&okE);
+        const int a = parts[1].toInt(&okA);
+        const int c = parts[2].toInt(&okC);
+        if (!okE || !okA || !okC || e < -90 || e > 90 || a < 0 || a > 359 ||
+                c != HRIR_DIRECTION_CODE(e, a) || c <= prevCode || loaded.size() >= 4096)
+            return false;
+        loaded.append(SoundDirection(e, a));
+        prevCode = c;
+    }
+    if (loaded.isEmpty()) return false;
+    ActiveCatalog &state = catalogState();
+    state.entries = loaded;
+    state.setName = target;
+    state.initialized = true;
+    return true;
+}
+
+SoundDirection SoundDirection::nearestValid(const SoundDirection &target)
+{
+    const QList<int> els = elevations();
+    if (els.isEmpty()) return SoundDirection(0, 0);
+    int bestEl = els.first();
+    int bestElDiff = qAbs(bestEl - target.elevation);
+    foreach (int e, els) {
+        const int diff = qAbs(e - target.elevation);
+        if (diff < bestElDiff) { bestElDiff = diff; bestEl = e; }
+    }
+    const QList<int> azs = azimuths(bestEl);
+    if (azs.isEmpty()) return SoundDirection(bestEl, 0);
+    int bestAz = azs.first();
+    int bestAzDiff = 361;
+    const int wantedAz = target.azimuth >= 0 ? target.azimuth % 360 : 0;
+    foreach (int a, azs) {
+        const int diff = qAbs((a - wantedAz + 540) % 360 - 180);
+        if (diff < bestAzDiff) { bestAzDiff = diff; bestAz = a; }
+    }
+    return SoundDirection(bestEl, bestAz);
+}
 
 bool SoundDirection::isValid() const
 {
     if (elevation < -90 || elevation > 90 || azimuth < 0 || azimuth > 359)
         return false;
-    return hrir_direction_index(HRIR_DIRECTION_CODE(elevation, azimuth)) >= 0;
+    const QList<SoundDirection> &entries = catalogState().entries;
+    const int wanted = HRIR_DIRECTION_CODE(elevation, azimuth);
+    int low = 0, high = entries.size() - 1;
+    while (low <= high) {
+        const int mid = low + (high - low) / 2;
+        const int code = HRIR_DIRECTION_CODE(entries[mid].elevation, entries[mid].azimuth);
+        if (code == wanted) return true;
+        if (code < wanted) low = mid + 1;
+        else high = mid - 1;
+    }
+    return false;
 }
 
 QList<int> SoundDirection::elevations()
 {
     QList<int> values;
-    for (int i = 0; i < HRIR_DIRECTION_COUNT; ++i)
-        if (!values.contains(kHrirDirections[i].elevation))
-            values.append(kHrirDirections[i].elevation);
+    const QList<SoundDirection> &entries = catalogState().entries;
+    for (int i = 0; i < entries.size(); ++i)
+        if (!values.contains(entries[i].elevation))
+            values.append(entries[i].elevation);
     return values;
 }
 
 QList<int> SoundDirection::azimuths(int elevation)
 {
     QList<int> values;
-    for (int i = 0; i < HRIR_DIRECTION_COUNT; ++i)
-        if (kHrirDirections[i].elevation == elevation)
-            values.append(kHrirDirections[i].azimuth);
+    const QList<SoundDirection> &entries = catalogState().entries;
+    for (int i = 0; i < entries.size(); ++i)
+        if (entries[i].elevation == elevation)
+            values.append(entries[i].azimuth);
     return values;
 }
 
@@ -55,6 +234,8 @@ QString RunRequest::validate(bool requirePaths) const
         return QString::fromUtf8("房间预设或相对距离无效（1.0～8.0）。");
     if(isMotion() && !motion_valid(&motion))
         return QString::fromUtf8("运动参数无效：距离需在 1～8；圆周半径减偏心量需≥1、两者之和需≤8；横穿端点需在范围内；周期需为 4～60 秒。");
+    if (mode != "record" && !hrirSet.isEmpty() && !SoundDirection::isValidHrirSetName(hrirSet))
+        return QString::fromUtf8("HRIR 库名称无效。");
     if (mode != "record" && algorithm == "spatial" && !direction.isValid())
         return QString::fromUtf8("请选择有效的声源方向");
     if (mode != "record" && isDual() &&
@@ -90,6 +271,7 @@ QStringList RunRequest::arguments() const
             if (isDual()) args << "--b-distance" << QString::number(distanceB/10.0, 'f', 1);
         }
         if(isMotion()) args << motionArguments();
+        if (!hrirSet.isEmpty()) args << "--hrir" << hrirSet;
     }
     return args;
 }
@@ -126,6 +308,7 @@ QStringList RunRequest::rpeArguments(const QString &socket) const
                        << "--distance-a" << QString::number(distanceA)
                        << "--distance-b" << QString::number(distanceB);
     if(isMotion()) args << motionArguments();
+    if (!hrirSet.isEmpty()) args << "--hrir" << hrirSet;
     return args;
 }
 QStringList RunRequest::motionArguments() const

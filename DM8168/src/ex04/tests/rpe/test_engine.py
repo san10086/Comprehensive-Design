@@ -15,7 +15,7 @@ class EngineTest(unittest.TestCase):
         build()  # generate the same accurate TI headers used by offline tests
         cls.binary = BUILD / ('engine_mock.exe' if os.name == 'nt' else 'engine_mock')
         sources = ['host/app/main.c', 'host/engine/audioEngine.c', 'host/rpe/rpeDsp.c',
-                   'host/rpe/hrirLoader.c', 'host/audio/audioWav.c', 'dsp/rpe/sphdec1_copy.c',
+                   'host/rpe/hrirLoader.c', 'host/rpe/hrirCatalog.c', 'host/audio/audioWav.c', 'dsp/rpe/sphdec1_copy.c',
                    'dsp/rpe/RpeSpatial.c', 'dsp/dsp_spatial.c', 'dsp/dsp_room.c', 'dsp/dsp_motion.c', 'tests/rpe/mock_transport.c',
                    'tests/rpe/mock_audio.c', 'tests/rpe/mock_engine_io.c']
         subprocess.run([os.environ.get('CC','gcc'), '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror',
@@ -24,7 +24,7 @@ class EngineTest(unittest.TestCase):
                         '-I'+str(BUILD/'include'), '-I'+str(ROOT),
                         *[str(ROOT/s) for s in sources], '-pthread', '-lm',
                         *(['-lssp'] if os.name=='nt' else []), '-o', str(cls.binary)], check=True)
-    def run_engine(self, script, expected=0, timeout_ms=500, startup_timeout_ms=15000, **env):
+    def run_engine(self, script, expected=0, timeout_ms=500, startup_timeout_ms=15000, extra=(), **env):
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             path = os.path.join(directory,'commands')
             with open(path,'w') as f: f.write(script)
@@ -35,7 +35,7 @@ class EngineTest(unittest.TestCase):
                 if value is None: variables.pop(key,None)
                 else: variables[key]=str(value)
             p = subprocess.run([str(self.binary),'engine','--timeout-ms',str(timeout_ms),
-                                '--startup-timeout-ms',str(startup_timeout_ms)], env=variables,
+                                '--startup-timeout-ms',str(startup_timeout_ms), *extra], env=variables,
                                capture_output=True, text=True, timeout=8)
         self.assertEqual(p.returncode,expected,p.stdout+p.stderr)
         replies=[json.loads(s[11:]) for s in p.stdout.splitlines() if s.startswith('MOCK_REPLY ')]
@@ -359,5 +359,22 @@ class EngineTest(unittest.TestCase):
         p,_,_,_=self.run_engine('1 hello\n',expected=124,timeout_ms=500,
             startup_timeout_ms=100,EX04_MOCK_INIT_DELAY_MS=300)
         self.assertIn('phase=startup timeout_ms=100',p.stderr)
+
+    def test_engine_multi_hrir_ku100(self):
+        hrir_parent = str(ROOT / 'assets/hrir')
+        # Valid KU100-only direction (-75, 0) => code 5400
+        _, replies, _, final = self.run_engine(
+            '1 hello\n40 2 set-room 12 5400 -1 1 10 10\n160 3 set-room 12 18045 -1 1 10 10\n240 4 stop\n',
+            extra=['--hrir', 'ku100'], EX04_HRIR_ROOT=hrir_parent)
+        self.assertTrue(any(r['id'] == 2 and r['event'] == 'applied' and r['hrir'] == 'ku100' for r in replies), replies)
+        self.assertTrue(any(r['id'] == 3 and r['event'] == 'invalid_request' for r in replies), replies)
+        self.assertEqual(final['hrir'], 'ku100')
+        self.assertEqual(final['a'], 5400)
+        # Reject invalid/missing HRIR set at check time
+        for bad in ('../bad', 'does_not_exist'):
+            p = subprocess.run([str(self.binary), 'engine', '--check', '--hrir', bad],
+                               env=dict(os.environ, EX04_HRIR_ROOT=hrir_parent),
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
 
 if __name__=='__main__': unittest.main(verbosity=2)

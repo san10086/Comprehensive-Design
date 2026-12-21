@@ -186,6 +186,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&ipc_, SIGNAL(finished(bool,QString)), this, SLOT(ipcFinished(bool,QString)));
     roomTimer_.setSingleShot(true); roomTimer_.setInterval(100);
     connect(&roomTimer_, SIGNAL(timeout()), this, SLOT(submitRoom()));
+    connect(directory_, SIGNAL(editingFinished()), this, SLOT(refreshHrirSets()));
+    connect(hrirSet_, SIGNAL(currentIndexChanged(int)), this, SLOT(hrirSetChanged()));
+    refreshHrirSets();
     updateMode();
     appendLog(tr8("界面就绪 · 板端处理"));
 }
@@ -216,6 +219,8 @@ QWidget *MainWindow::buildParameterPage()
     roomPreset_=new QComboBox(roomControls_);roomPreset_->setObjectName("roomPreset");
     roomPreset_->addItem(tr8("干声"),0);roomPreset_->addItem(tr8("小房间"),1);roomPreset_->addItem(tr8("大厅"),2);roomPreset_->setCurrentIndex(1);
     room->addWidget(roomPreset_);session->addWidget(roomControls_);
+    hrirSet_=new QComboBox(page);hrirSet_->setObjectName("hrirSet");hrirSet_->setAccessibleName(tr8("HRIR 库"));
+    hrirSet_->setMinimumWidth(104);session->addWidget(hrirSet_);
     sourceControls_=new QWidget(page);QHBoxLayout *src=new QHBoxLayout(sourceControls_);src->setContentsMargins(0,0,0,0);src->setSpacing(4);
     durationRow_=new QWidget(sourceControls_);QHBoxLayout *dur=new QHBoxLayout(durationRow_);dur->setContentsMargins(0,0,0,0);dur->setSpacing(4);
     seconds_=new QSpinBox(durationRow_);seconds_->setObjectName("seconds");seconds_->setRange(1,2147);seconds_->setValue(5);seconds_->setSuffix(tr8(" 秒"));
@@ -251,7 +256,7 @@ QWidget *MainWindow::buildParameterPage()
     QSlider **sliders[]={&azimuthSlider_,&elevationSlider_,&distanceSlider_};QLabel **values[]={&azimuthValue_,&elevationValue_,&distanceValue_};
     const char *names[]={"spatialAzimuth","spatialElevation","spatialDistance"},*labels[]={"方位","仰角","距离"};
     for(int i=0;i<3;++i){QHBoxLayout *row=new QHBoxLayout;row->setSpacing(10);QLabel *name=label(labels[i],spatialControls_);name->setFixedWidth(34);row->addWidget(name);
-        *sliders[i]=new QSlider(Qt::Horizontal,spatialControls_);(*sliders[i])->setObjectName(names[i]);(*sliders[i])->setRange(i==0?0:i==1?0:10,i==0?359:i==1?13:80);row->addWidget(*sliders[i],1);
+        *sliders[i]=new QSlider(Qt::Horizontal,spatialControls_);(*sliders[i])->setObjectName(names[i]);(*sliders[i])->setRange(i==0?0:i==1?0:10,i==0?359:i==1?qMax(0,SoundDirection::elevations().size()-1):80);row->addWidget(*sliders[i],1);
         *values[i]=label("",spatialControls_,"parameterValue");(*values[i])->setFixedSize(60,26);(*values[i])->setAlignment(Qt::AlignCenter);row->addWidget(*values[i]);spatial->addLayout(row);
         connect(*sliders[i],SIGNAL(valueChanged(int)),this,SLOT(spatialEdited()));}
     fx->addWidget(spatialControls_,1);
@@ -407,7 +412,7 @@ void MainWindow::updateFields()
     motionView_->setVisible(motion);sourceSelection_->button(1)->setVisible(dual);
     if(!dual)selectedSource_=0;
     single_->setVisible(a == "spatial"); sourceA_->setVisible(dual); sourceB_->setVisible(dual);
-    roomControls_->setVisible(m != "record" && room); distanceBRow_->setVisible(dual);
+    roomControls_->setVisible(m != "record" && room); hrirSet_->setVisible(m != "record" && room); distanceBRow_->setVisible(dual);
     distanceControls_->hide(); motionControls_->setVisible(m!="record" && motion);
     motionCircleRow_->setVisible(trajectory_->currentIndex()==0);
     motionLineRow_->setVisible(trajectory_->currentIndex()==1);
@@ -444,6 +449,7 @@ void MainWindow::updateBusy()
     directions_->setEnabled(editable || liveControl);
     spatialControls_->setEnabled(editable||liveControl);field_->setEnabled(editable||liveControl);
     roomControls_->setEnabled(editable || liveControl);
+    hrirSet_->setEnabled(editable);
     motionControls_->setEnabled(editable || liveControl);
     motionPause_->setEnabled(liveControl);motionRestart_->setEnabled(liveControl);
     apply_->setEnabled(liveControl);
@@ -470,10 +476,48 @@ void MainWindow::parameterError(const QString &message, QWidget *field)
         field->style()->unpolish(field); field->style()->polish(field); field->setFocus();
     }
 }
+static QString hrirSetDisplayName(const QString &id)
+{
+    if (id == "mit_kemar") return QString::fromUtf8("MIT KEMAR");
+    if (id == "ku100") return QString::fromUtf8("Neumann KU100");
+    return id;
+}
+void MainWindow::refreshHrirSets()
+{
+    const QString previous = hrirSet_->currentIndex() >= 0
+        ? hrirSet_->itemData(hrirSet_->currentIndex()).toString()
+        : SoundDirection::currentHrirSet();
+    const QStringList sets = SoundDirection::availableHrirSets(directory_->text().trimmed());
+    hrirSet_->blockSignals(true);
+    hrirSet_->clear();
+    foreach (const QString &name, sets)
+        hrirSet_->addItem(hrirSetDisplayName(name), name);
+    const int idx = hrirSet_->findData(previous);
+    hrirSet_->setCurrentIndex(idx >= 0 ? idx : 0);
+    hrirSet_->blockSignals(false);
+    hrirSetChanged();
+}
+void MainWindow::hrirSetChanged()
+{
+    const QString setName = hrirSet_->currentIndex() >= 0
+        ? hrirSet_->itemData(hrirSet_->currentIndex()).toString()
+        : QString("mit_kemar");
+    if (!SoundDirection::loadCatalog(directory_->text().trimmed(), setName)) {
+        SoundDirection::resetCatalog();
+    }
+    const int maxElIdx = qMax(0, SoundDirection::elevations().size() - 1);
+    syncingSpatial_ = true;
+    elevationSlider_->setRange(0, maxElIdx);
+    syncingSpatial_ = false;
+    single_->reloadDirections();
+    sourceA_->reloadDirections();
+    sourceB_->reloadDirections();
+    updateFields();
+}
 void MainWindow::browseDirectory()
 {
     const QString path = QFileDialog::getExistingDirectory(this, tr8("选择工作目录"), directory_->text());
-    if (!path.isEmpty()) { directory_->setText(path); QSettings().setValue("arm/businessDirectory", path); }
+    if (!path.isEmpty()) { directory_->setText(path); QSettings().setValue("arm/businessDirectory", path); refreshHrirSets(); }
 }
 void MainWindow::browseInput()
 {
@@ -504,7 +548,9 @@ void MainWindow::browseComparison()
 RunRequest MainWindow::request() const
 {
     RunRequest r;
-    r.mode = mode(); r.algorithm = algorithm(); r.seconds = continuous_->isChecked() ? 0 : seconds_->value();
+    r.mode = mode(); r.algorithm = algorithm();
+    if (hrirSet_->currentIndex() >= 0) r.hrirSet = hrirSet_->itemData(hrirSet_->currentIndex()).toString();
+    r.seconds = continuous_->isChecked() ? 0 : seconds_->value();
     r.inputWav = r.mode == "file" ? input_->text().trimmed() : QString();
     r.outputWav = (r.mode == "record" || (saveOutput_->isChecked() && r.mode != "audio")) ? output_->text().trimmed() : QString();
     r.direction = single_->direction(); r.sourceA = sourceA_->direction(); r.sourceB = sourceB_->direction();

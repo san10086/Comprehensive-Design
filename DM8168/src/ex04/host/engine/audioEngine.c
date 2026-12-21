@@ -3,6 +3,7 @@
 #include "audioEngine.h"
 #include "engineIo.h"
 #include "../rpe/rpeDsp.h"
+#include "../rpe/hrirCatalog.h"
 #include "../backend/captureMap.h"
 #include "../backend/motionOptions.h"
 #include "../../shared/hrir_catalog.h"
@@ -29,6 +30,8 @@ typedef struct {
     pthread_cond_t ready;
     Block pool[SLOTS];
     rpeDspConfig config;
+    HrirCatalog *catalog;
+    char hrirSet[HRIR_MAX_SET_NAME];
     CaptureMap captureMap;
     MotionConfig motion, nextMotion;
     uint32_t motionPhase;
@@ -219,11 +222,11 @@ static int integer(const char *s, int low, int high, int *value)
     if (errno || *end || n<low || n>high) return -1;
     *value=(int)n; return 0;
 }
-static int validMode(int mode, int a, int b)
+static int validMode(const HrirCatalog *cat, int mode, int a, int b)
 {
     if(APP_ALGO_MODE_IS_MOTION(mode)) return a==HRIR_DIRECTION_CODE(0,0) && b==-1;
-    if (mode==APP_ALGO_MODE_SPATIAL || mode==APP_ALGO_MODE_ROOM) return hrir_direction_index(a)>=0 && b==-1;
-    if (mode==APP_ALGO_MODE_DUAL || mode==APP_ALGO_MODE_ROOM_DUAL) return hrir_direction_index(a)>=0 && hrir_direction_index(b)>=0;
+    if (mode==APP_ALGO_MODE_SPATIAL || mode==APP_ALGO_MODE_ROOM) return hrirCatalogFind(cat, a)>=0 && b==-1;
+    if (mode==APP_ALGO_MODE_DUAL || mode==APP_ALGO_MODE_ROOM_DUAL) return hrirCatalogFind(cat, a)>=0 && hrirCatalogFind(cat, b)>=0;
     return (mode==APP_ALGO_MODE_PASSTHROUGH || mode==APP_ALGO_MODE_SWAP_STEREO) &&
             a==-1 && b==-1;
 }
@@ -247,7 +250,7 @@ static void describe(Engine *e, char *out, size_t size, const char *session,
 {
     /* Caller holds the lock. Values are all bounded scalar fields. */
     snprintf(out,size,"{\"v\":1,\"session\":\"%s\",\"id\":%u,\"ok\":%s,\"event\":\"%s\","
-        "\"state\":\"%s\",\"capture_swap\":%d,\"mode\":%d,\"a\":%d,\"b\":%d,\"room\":%d,\"distance_a\":%d,\"distance_b\":%d,"
+        "\"state\":\"%s\",\"hrir\":\"%s\",\"capture_swap\":%d,\"mode\":%d,\"a\":%d,\"b\":%d,\"room\":%d,\"distance_a\":%d,\"distance_b\":%d,"
         "\"transition\":%d,\"clipped_samples\":%llu,\"stop_frames\":%d,\"applied_sequence\":%llu,"
         "\"captured\":%llu,\"processed\":%llu,\"played\":%llu,\"dropped\":%llu,"
         "\"wave_dropped\":%llu,\"reply_dropped\":%llu,\"capture_xruns\":%u,\"playback_xruns\":%u,"
@@ -262,7 +265,7 @@ static void describe(Engine *e, char *out, size_t size, const char *session,
         "\"motion_offset\":%d,\"motion_near\":%d,\"motion_far\":%d,\"motion_bearing\":%d,"
         "\"motion_clockwise\":%d,\"motion_paused\":%d,\"motion_restart\":%d,\"motion_eccentricity\":%d,\"motion_phase\":%u}",
         session,id,ok?"true":"false",event,e->fatal?"failed":(!strcmp(event,"finished")?"stopped":(e->stopping?"stopping":
-        (e->initialized?"running":"starting"))),e->captureMap.swap,e->mode,e->a,e->b,e->roomPreset,e->distanceA,e->distanceB,
+        (e->initialized?"running":"starting"))),e->hrirSet,e->captureMap.swap,e->mode,e->a,e->b,e->roomPreset,e->distanceA,e->distanceB,
         e->transition,U64(e->clippedSamples),e->stopFrames,U64(e->applied),
         U64(captured),U64(e->processed),U64(played),U64(dropped),U64(waveDrops),U64(replyDrops),
         capXruns,pbXruns,highWater,U64(e->processUs),U64(e->maxUs),
@@ -295,7 +298,8 @@ int audioEngineMain(int argc, char **argv)
     Engine e;
     EngineIo *io;
     pthread_t thread;
-    const char *socketPath="/tmp/ex04-engine.sock", *capture="default", *playback="default";
+    const char *socketPath="/tmp/ex04-engine.sock", *capture="default", *playback="default", *hrirSet=NULL;
+    char hrirDir[1024];
     int seconds=0, timeoutMs=2000, startupTimeoutMs=15000, check=0, i, result=0, used=0, highWater=0, epoch=0;
     int timeoutReported=0, stopWritten=0;
     uint64_t submitted=0, consumed=0, captured=0, dropped=0, played=0;
@@ -323,22 +327,33 @@ int audioEngineMain(int argc, char **argv)
         else if(!strcmp(name,"--room")) { if(integer(value,0,2,&e.roomPreset)) goto usage; }
         else if(!strcmp(name,"--distance-a")) { if(integer(value,10,80,&e.distanceA)) goto usage; }
         else if(!strcmp(name,"--distance-b")) { if(integer(value,10,80,&e.distanceB)) goto usage; }
+        else if(!strcmp(name,"--hrir")) hrirSet=value;
         else if(motion_option(&e.motion,name,value)<=0) goto usage;
+    }
+    e.catalog=(HrirCatalog *)malloc(sizeof(HrirCatalog));
+    if(!e.catalog) return 1;
+    if(hrirCatalogResolve(getenv("EX04_HRIR_ROOT"),hrirSet,hrirDir,sizeof(hrirDir),
+            e.hrirSet,sizeof(e.hrirSet))<0 || hrirCatalogLoad(e.catalog,hrirDir)<0) {
+        free(e.catalog);
+        goto usage;
     }
     motion_canonicalize(&e.motion);
     if(APP_ALGO_MODE_IS_MOTION(e.mode)) { e.a=HRIR_DIRECTION_CODE(0,0); e.b=-1; }
     if(socketPath[0]!='/' || strlen(socketPath)>=108 || !*capture || !*playback ||
-            !validMode(e.mode,e.a,e.b) || !motion_valid(&e.motion)) goto usage;
-    if(captureMapInit(&e.captureMap)<0) return 1;
+            !validMode(e.catalog,e.mode,e.a,e.b) || !motion_valid(&e.motion)) {
+        free(e.catalog);
+        goto usage;
+    }
+    if(captureMapInit(&e.captureMap)<0) { free(e.catalog); return 1; }
     captureMapLog(&e.captureMap);
-    if(check) { puts("engine check PASS"); return 0; }
+    if(check) { printf("engine check PASS hrir=%s\n",e.hrirSet); free(e.catalog); return 0; }
     setvbuf(stdout,NULL,_IOLBF,0);
     stopSignal=0; signal(SIGINT,stopHandler); signal(SIGTERM,stopHandler);
     io=engineIoOpen(socketPath,capture,playback);
-    if(!io) return 1;
-    if(pthread_mutex_init(&e.lock,NULL)) { engineIoClose(io); return 1; }
-    if(pthread_cond_init(&e.ready,NULL)) { pthread_mutex_destroy(&e.lock); engineIoClose(io); return 1; }
-    e.config.remoteProcName="DSP"; e.config.frameBytes=4; e.config.bufferBytes=FRAMES*4;
+    if(!io) { free(e.catalog); return 1; }
+    if(pthread_mutex_init(&e.lock,NULL)) { engineIoClose(io); free(e.catalog); return 1; }
+    if(pthread_cond_init(&e.ready,NULL)) { pthread_mutex_destroy(&e.lock); engineIoClose(io); free(e.catalog); return 1; }
+    e.config.remoteProcName="DSP"; e.config.hrirSet=hrirSet; e.config.frameBytes=4; e.config.bufferBytes=FRAMES*4;
     e.config.sampleRate=44100; e.config.channels=2; e.config.bitDepth=16;
     e.config.algorithmMode=e.mode; e.config.directionA=e.a; e.config.directionB=e.b;
     e.config.roomPreset=e.roomPreset; e.config.distanceA=e.distanceA; e.config.distanceB=e.distanceB;
@@ -347,9 +362,9 @@ int audioEngineMain(int argc, char **argv)
     e.startUs=start;
     snprintf(session,sizeof(session),"%ld-%llu",(long)getpid(),U64(start));
     if(pthread_create(&thread,NULL,worker,&e)) {
-        pthread_cond_destroy(&e.ready); pthread_mutex_destroy(&e.lock); engineIoClose(io); return 1;
+        pthread_cond_destroy(&e.ready); pthread_mutex_destroy(&e.lock); engineIoClose(io); free(e.catalog); return 1;
     }
-    printf("ENGINE_START session=%s socket=%s rate=44100 frames=1024 slots=4\n",session,socketPath);
+    printf("ENGINE_START session=%s socket=%s hrir=%s rate=44100 frames=1024 slots=4\n",session,socketPath,e.hrirSet);
     for(;;) {
         uint64_t now=engineIoNowUs();
         int initialized, stopping, fatal, exited, busy, pending, configResult;
@@ -427,7 +442,7 @@ int audioEngineMain(int argc, char **argv)
                             sscanf(extra,"%15s %15s %15s %1s",m,a,b,tail);
                     if(fields==(isRoom?6:3) &&
                             !integer(m,0,13,&mode) && !integer(a,-1,200000,&da) &&
-                            !integer(b,-1,200000,&db) && validMode(mode,da,db) &&
+                            !integer(b,-1,200000,&db) && validMode(e.catalog,mode,da,db) &&
                             (!!APP_ALGO_MODE_IS_ROOM(mode))==isRoom &&
                             (!isRoom || (!integer(r,0,2,&room) && !integer(x,10,80,&distanceA) &&
                              !integer(y,10,80,&distanceB)))) {
@@ -549,11 +564,12 @@ int audioEngineMain(int argc, char **argv)
     if(timeoutReported) fprintf(stderr,"ENGINE_DRAIN_FAILED\n");
     printf("ENGINE_FINAL %s\n",response);
     engineIoClose(io); pthread_cond_destroy(&e.ready); pthread_mutex_destroy(&e.lock);
+    free(e.catalog);
     return result;
 usage:
     fprintf(stderr,"engine [--socket /tmp/ex04-engine.sock] [--capture default] [--playback default] "
         "[--seconds 0..2147] [--mode N] [--a CODE] [--b CODE] [--timeout-ms 100..30000] "
-        "[--startup-timeout-ms 100..60000] [--room 0..2] [--distance-a 10..80] [--distance-b 10..80] [--check]\n"
+        "[--startup-timeout-ms 100..60000] [--room 0..2] [--distance-a 10..80] [--distance-b 10..80] [--hrir NAME] [--check]\n"
         "Motion: --mode 14 --trajectory circle|line|radial|tilted40|front-circle --period-ms 4000..60000\n"
         "--radius-tenths N --eccentricity-tenths 0..35 --extent-tenths N --offset-tenths N --near-tenths N --far-tenths N\n"
         "--bearing 0..359 --clockwise 0|1 --motion-paused 0|1 --restart N\n");

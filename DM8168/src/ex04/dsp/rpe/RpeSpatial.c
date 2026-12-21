@@ -48,8 +48,8 @@ int rpe_spatial_configure(RpeSpatial *self, const void *packet, size_t bytes)
     if (c->roomPreset > RPE_ROOM_HALL || c->distanceA < 10 || c->distanceA > 80 ||
             c->distanceB < 10 || c->distanceB > 80) return -1;
     if (c->pairs != (uint32_t)(spatial ? (dual ? 2 : 1) : 0)) return -1;
-    if (spatial && (hrir_direction_index((int)c->directionA) < 0 ||
-            (dual && hrir_direction_index((int)c->directionB) < 0))) return -1;
+    if (spatial && (c->directionA >= 360u * 181u ||
+            (dual && c->directionB >= 360u * 181u))) return -1;
     preserve = self->configured && APP_ALGO_MODE_IS_ROOM(c->mode) &&
             c->mode == self->config.mode && c->directionA == self->config.directionA &&
             c->directionB == self->config.directionB &&
