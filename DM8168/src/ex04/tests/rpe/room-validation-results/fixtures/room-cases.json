@@ -1,0 +1,95 @@
+{
+  "input_sha256": "9e7afd5f60a2e23e50c8665a71e0a0e7e1c029ae78a10759e071a73d2fb38c7f",
+  "hrir_sha256": {
+    "elev0/L0e270a.wav": "09858250ee8e1d1ddd113df5cc6e3907f7533eabd153d1735d7d5594510866f5",
+    "elev0/L0e090a.wav": "7d3b113b1b2d36e6477076e2c283bc987976483e9c69b1c0ec0ddd25a3c46793",
+    "elev0/R0e090a.wav": "a34c288e3d923be1a26837c7251e1205bced504dd706c83d6bbbe4a39ff97583",
+    "elev0/R0e270a.wav": "827c19b5c552236fc3b401de19a597fb8c039890ec4ca02d710327e688f9f820",
+    "elev0/L0e000a.wav": "555923cf4f0fa94f456a641845dc8c32fa159cecd387f6baf3f79bf71ed2f2eb",
+    "elev0/R0e000a.wav": "7708b6051f5bfb9ca3c325c7a389dc7a5e66e94071ee8d76f118e34cc2ad4aa7"
+  },
+  "rate": 44100,
+  "cases": [
+    {
+      "distance_b": 10,
+      "input_frames": 317,
+      "distance_a": 10,
+      "preset": 0,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 511,
+      "dual": false,
+      "name": "dry-near"
+    },
+    {
+      "distance_b": 10,
+      "input_frames": 317,
+      "distance_a": 10,
+      "preset": 1,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 49021,
+      "dual": false,
+      "name": "small-near"
+    },
+    {
+      "distance_b": 10,
+      "input_frames": 317,
+      "distance_a": 40,
+      "preset": 1,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 49021,
+      "dual": false,
+      "name": "small-mid"
+    },
+    {
+      "distance_b": 10,
+      "input_frames": 317,
+      "distance_a": 80,
+      "preset": 1,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 49021,
+      "dual": false,
+      "name": "small-far"
+    },
+    {
+      "distance_b": 10,
+      "input_frames": 317,
+      "distance_a": 10,
+      "preset": 2,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 141631,
+      "dual": false,
+      "name": "hall-near"
+    },
+    {
+      "distance_b": 80,
+      "input_frames": 317,
+      "distance_a": 10,
+      "preset": 1,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 49021,
+      "dual": true,
+      "name": "dual-small"
+    },
+    {
+      "distance_b": 80,
+      "input_frames": 317,
+      "distance_a": 10,
+      "preset": 2,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 141631,
+      "dual": true,
+      "name": "dual-hall"
+    },
+    {
+      "distance_b": 10,
+      "input_frames": 317,
+      "distance_a": 80,
+      "preset": 2,
+      "tolerance_lsb": 4,
+      "max_tail_frames": 141631,
+      "dual": true,
+      "name": "dual-swapped"
+    }
+  ],
+  "reference": "independent double precision"
+}

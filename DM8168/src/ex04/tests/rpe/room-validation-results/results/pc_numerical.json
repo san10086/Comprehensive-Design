@@ -1,0 +1,92 @@
+[
+  {
+    "case": "runtime-hrir-dry",
+    "max_error_lsb": 0,
+    "frames": 828
+  },
+  {
+    "case": "runtime-hrir-small",
+    "max_error_lsb": 0,
+    "frames": 20797
+  },
+  {
+    "case": "runtime-hrir-hall",
+    "max_error_lsb": 0,
+    "frames": 48445
+  },
+  {
+    "preset": 1,
+    "rt60_seconds": 0.3736110254660496,
+    "measurement": "low_frequency_t20",
+    "target": 0.45
+  },
+  {
+    "preset": 2,
+    "rt60_seconds": 1.4841968284855824,
+    "measurement": "low_frequency_t20",
+    "target": 1.5
+  },
+  {
+    "distance_a": 10,
+    "preset": 0,
+    "distance_b": 10,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": false,
+    "frames": 828
+  },
+  {
+    "distance_a": 80,
+    "preset": 0,
+    "distance_b": 10,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": false,
+    "frames": 828
+  },
+  {
+    "distance_a": 10,
+    "preset": 1,
+    "distance_b": 10,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": false,
+    "frames": 49338
+  },
+  {
+    "distance_a": 80,
+    "preset": 1,
+    "distance_b": 10,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": false,
+    "frames": 49338
+  },
+  {
+    "distance_a": 40,
+    "preset": 2,
+    "distance_b": 10,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": false,
+    "frames": 141948
+  },
+  {
+    "distance_a": 10,
+    "preset": 2,
+    "distance_b": 80,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": true,
+    "frames": 141948
+  },
+  {
+    "distance_a": 25,
+    "preset": 1,
+    "distance_b": 63,
+    "max_error_lsb": 0,
+    "tolerance_lsb": 4,
+    "dual": true,
+    "frames": 49338
+  }
+]
