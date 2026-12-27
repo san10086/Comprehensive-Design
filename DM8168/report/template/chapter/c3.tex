@@ -1,35 +1,41 @@
-\chapter{空间音频算法设计与 DSP 实现}
-\label{chap:algorithm}
+\chapter{系统实现}
+\label{chap:impl}
 
-\section{双耳渲染模型与方向数据}
-头相关传递函数描述声波从给定位置传播到左右耳时形成的方向相关变化，其时域形式为头相关脉冲响应（HRIR）。本组使用 MIT KEMAR 数据，将单个输入声源分别与左右耳响应卷积，生成双耳输出。该公开测量数据采用44.1 kHz采样，包含710个位置，仰角范围为$-40^\circ$至$90^\circ$\citing{mit_kemar}。
+\section{开发环境与构建适配}
+本系统横跨主机验证环境与 DM8168 交叉编译/板端运行环境。目标板端基于 TI EZSDK 5.05 与 RPE 1.00.00.12，主机辅助验证涵盖 Windows 与 WSL Ubuntu 22.04，主要软硬件组件与版本规范如表\ref{tab:dev-env}所示。
 
-设方向为$d$，左右耳响应分别为$h_{d,L}[k]$和$h_{d,R}[k]$，长度$M=512$。单声源的渲染关系为
-\begin{equation}
-y_e[n]=\sum_{k=0}^{M-1}x[n-k]h_{d,e}[k],\qquad e\in\{L,R\}.
-\label{eq:binaural}
-\end{equation}
-双耳之间的时间、幅度和频谱差异共同参与方向感知。图\ref{fig:hrir}显示项目实际使用的一对响应，其不同的到达结构和衰减形态进入同一个双耳计算流程。
+\begin{table}[htbp]
+\centering\small
+\caption{系统开发与运行环境配置}
+\label{tab:dev-env}
+\begin{tabularx}{\textwidth}{p{30mm}YY}
+\toprule
+类别 & 组件与版本 & 在项目中的作用\\
+\midrule
+目标硬件平台 & TI DM8168（ARM Cortex-A8 + C674x DSP） & 异构音频引擎、DSP 空间渲染、P2/P4 音频与 HDMI/VNC 显示\\
+多核 SDK 框架 & TI EZSDK 5.05、RPE 1.00.00.12 & DSP 固件加载、共享内存管理与跨核算法调用\\
+交叉编译工具链 & ARM GCC 2014.05、TI C674 CGT 7.3.1 & ARM 实时引擎/Qt 与 C674x DSP 固件编译链接\\
+音频与界面库 & 嵌入式 ALSA、Qt 5.9.7（LinuxFB / VNC） & 非阻塞声卡采集播放与低内存板端图形交互\\
+主机辅助验证环境 & Windows GCC/Python、Qt 6.4/MinGW、WSL Ubuntu 22.04（GCC 11 / Qt 5.15.3） & 双 HRIR 导入与校验、独立数值参考回归、POSIX 引擎 mock 与离屏 UI 回归\\
+\bottomrule
+\end{tabularx}
+\end{table}
 
-\begin{figure}[htbp]
-\centering
-\includegraphics[width=\textwidth]{hrir-pair.pdf}
-\caption{MIT KEMAR 40e045方向的左右耳 HRIR；由项目原始 PCM16 数据绘制}
-\label{fig:hrir}
-\end{figure}
+为避免修改原厂 SDK 全局目录带来的构建污染，我们采用隔离的 RPE 工作副本，由统一构建入口 \src{tools/rpe/build_full.sh} 向顶层 Make 传递平台、sysroot 与 ARM/DSP release 参数，一次性生成配套的 ARM 引擎、DSP 固件与 Qt 可执行文件；随后由 \src{tools/rpe/stage_release.py} 汇总至标准 release 目录（包含双 HRIR 目录清单），并自动生成文件哈希清单。Windows 侧通过 \src{tools/rpe/package_source.py} 生成精简源码包供交叉编译环境同步，确保源码、编译产物与板端运行目录一一对应。
 
-为使数据与接口保持一致，我们编写生成工具，读取成对 HRIR，检查采样率、通道数、样本位宽、512点长度和左右配对关系，再生成方向目录及测试所需系数。方位约定为前方$0^\circ$、右侧$90^\circ$、后方$180^\circ$、左侧$270^\circ$；方向码采用
-\begin{equation}
-c=360(\mathrm{elevation}+90)+\mathrm{azimuth}.
-\end{equation}
-方向码还需命中有效目录，因为不同仰角的实际测量方位间隔不同。静态方向选择直接使用有效测量点，界面和命令行共享这一检查。
+本轮交叉编译生成的引擎与 Qt 前端均为32位小端 ARM 可执行文件，固件为 TI C6000 目标文件。DSP 链接映射包含单源、双源、运动和房间处理符号。剔除调试声明与源代码注释后，发布对象的汇编在四个函数中共出现28条 \src{MPY2} 指令。构建日志也记录了运动系数数组指针的限定符警告。板端运行结果见第四章。
 
-\section{分块 FIR、输入历史与尾音}
-流式卷积将连续输入划分为音频块，但式\ref{eq:binaural}仍依赖前一块的数据。每次处理前，我们把当前输入追加到持久历史缓冲；计算完成后保留后续输出所需的历史窗口。算法在数学上需要前511个样本，当前实现按512样本历史区组织地址，使内核能够从连续窗口读取数据。
+\section{双 HRIR 导入适配与 DSP 定点实现}
+\subsection{双 HRIR 导入与动态目录实现}
+针对课程 MIT KEMAR 库与自主引入的 Neumann KU100 库在文件组织、采样点数和方位旋向上的差异，我们构建了完整的离线导入与运行时目录链：
+\begin{enumerate}
+\item \textbf{KU100 离线导入（\src{tools/import_ku100.py}）}：直接读取 SADIE II Subject D1 的原生44.1 kHz、16-bit、256点立体声 WAV，拆分为单声道左/右耳对并在末尾零填充256个零样本形成512点抽头，全过程不做重采样、不做单耳幅度重标定，以保留原始双耳时间和幅度差；同时将 SADIE II 逆时针方位按 $\mathrm{az}_{\mathrm{ex04}}=(360-\mathrm{az}_{\mathrm{sadie}})\bmod 360$ 镜像转换为项目顺时针方位，按13层$15^\circ$仰角环（$-90^\circ\sim+90^\circ$）整理出578组方向（1156个 WAV，约1.2 MB）并附带 \src{ATTRIBUTION.md} 许可证说明。
+\item \textbf{多库目录生成与校验（\src{tools/generate_hrir.py}）}：移除了早期对库内必含$(40^\circ,45^\circ)$与$(60^\circ,250^\circ)$方向的硬编码约束，新增 \texttt{--all-sets} 与 \texttt{--check} 选项，统一检查各库 WAV 的采样率、位宽、512点长度与左右配对关系，并为 \src{mit_kemar/} 与 \src{ku100/} 分别生成运行时 \src{catalog.txt}；原有 \src{original/} 两对示例 WAV 独立保留供 MATLAB 与参考卷积对照。
+\item \textbf{运行时动态加载（\src{host/rpe/hrirCatalog.c}、\src{hrirLoader.c}）}：ARM 侧按会话解析 \src{EX04_HRIR_ROOT}（默认 \src{./hrir}）与 \texttt{--hrir <名称>} / \src{EX04_HRIR_SET}（默认 \src{mit_kemar}），加载当前库的 \src{catalog.txt}（上限4096方向）并校验所有静态方向请求与运动插值节点；命令行同时提供 \texttt{./run-rpe.sh hrir-sets} 与 \texttt{./run-rpe.sh directions --hrir <名称>} 查询入口。
+\end{enumerate}
 
-我们在写回交织输出前先保存当前块的输入。单源保存下混结果，双源分别保存输入 L/R。这样原地处理时，前面已经写出的左右耳样本不会覆盖后续卷积仍需使用的源数据。处理短块时，历史移动以实际帧数为准，块长变化也不会改变输入序列的含义。
-
-有限输入的线性 FIR 卷积长度为$N+M-1$。因此，普通离线空间模式在输入结束后继续送入511帧零输入，输出完整尾音。实时普通模式则在停止时排空已经接受的音频块；房间与运动模式采用各自的淡出和尾部规则。我们在文件长度检查和停止流程中分别实现这些行为。
+\subsection{有状态分块 FIR 与输入历史维护}
+流式卷积要求每块处理能够衔接前一块末尾的历史样本。虽然512抽头 FIR 在数学上仅需前511个历史样本，我们在 DSP 实例中按512样本历史区组织地址，使计算内核可从连续输入窗口读取数据（图\ref{fig:fir-state}）。写回交织输出前，先将当前块输入保存至工作区（单源保存下混结果，双源分别保存输入 L/R），避免原地写回覆盖尚未参与卷积的源数据；处理尾部短块时严格按实际帧数平移历史窗口，保证变块处理不改变序列语义。对于有限长度的离线普通空间文件，输入结束后继续送入511帧零输入，输出完整的$N+M-1$帧线性卷积尾音。
 
 \begin{figure}[htbp]
 \centering
@@ -43,92 +49,122 @@ c=360(\mathrm{elevation}+90)+\mathrm{azimuth}.
 \draw[flow] (fir)--(keep);
 \draw[flow] (keep.west)-|(history.south);
 \end{tikzpicture}
-\caption{有状态分块 FIR 的数据组织}
+\caption{有状态分块 FIR 的跨块历史组织与数据流}
 \label{fig:fir-state}
 \end{figure}
 
-\section{Q15 定点路径与 C674x 优化}
-HRIR 系数以有符号16位整数保存，计算时将其解释为 Q15 系数，即以15位表示小数部分，实际系数值为整数值除以$2^{15}$。设 PCM 输入整数为$x_q$、系数整数为$h_q$，每耳宽位累加结果为$S_e=\sum x_qh_{q,e}$。我们统一采用正负对称、半值远离零的舍入方式：
+\subsection{Q15 量化规则与 C674x MPY2 指令优化}
+HRIR 系数以有符号16位整数存储并解释为 Q15 定点数（实际值为整数除以$2^{15}$）。设 PCM 输入整数为$x_q$、系数整数为$h_q$，单耳宽位累加和为$S_e=\sum x_q h_{q,e}$。生产内核与独立参考统一采用正负对称、半值远离零的舍入饱和算子：
 \begin{equation}
-Q_s(S)=\operatorname{sat}_{16}\left[
+Q_s(S)=\operatorname{sat}_{16}\!\left[
 \operatorname{sgn}(S)\left\lfloor\frac{|S|+2^{s-1}}{2^s}\right\rfloor
-\right].
+\right],
 \label{eq:quantize}
 \end{equation}
-单源使用$s=15$。这一规则同时用于生产内核和独立参考的输出定义，便于将系数顺序、累加和饱和问题与一般浮点偏差分开。
+其中单声源取$s=15$，双声源两路宽位和合并后取$s=16$（对应式\ref{eq:dual-mix}）。
 
-C674x 路径将系数反序，使输入和系数都能够沿地址递增方向读取。每次处理四个抽头，使用\src{_mpy2ll}取得打包16位乘积，并为每耳设置四条独立累加链。每条链累加128项，使用40位累加类型；各链最后转换为64位并合并。最坏情况下，单个16位乘积为$2^{30}$，128项和为$2^{37}$，在40位有符号累加范围内；完整512项和及双源和由64位结果容纳。
+在 C674x DSP 实现中，系数预先按反序排列，使输入样本与系数沿相同地址递增方向连续读取。内层循环每次展开处理4个抽头，调用内联指令 \src{_mpy2ll} 一次完成成对16位乘法，并为每耳分配4条独立的40位累加链，每条链累加128项后再转换为64位整数合并。最坏情况下单次16位乘积不超过$2^{30}$，128项累加和上界为$2^{37}$，小于40位有符号整数的正上限。双源合并时，每耳至多累加1024项，绝对值上界为$2^{40}$，由64位累加器容纳。内核按半字对齐输入，按双字或字对齐系数。发布版汇编与链接映射中对应的四个函数及其 \src{MPY2} 指令数见图\ref{fig:dsp-layout}。
 
-输入窗口允许半字对齐，系数加载要求字对齐，内核通过相应的读指令和对齐约束表达这些条件。我们把数据布局、数值上界和指令选择共同落实到循环结构。发布检查还读取实际 release 汇编中的 MPY2 指令及 DSP map 中的算法符号，使优化路径与交付产物对应。
+\subsection{距离、房间与连续运动模块实现}
+在房间与距离模式中，DSP 首先调用同一套 Q15 FIR 内核得到未饱和浮点双耳输出，再送入距离低通与增益平滑路径。距离参数在2205帧（50 ms）内线性平滑过渡，避免拖动滑块引起增益跳变；切换房间预设时，湿声先执行50 ms 淡出，清空旧早期反射与梳状/全通延迟线，再以50 ms 淡入新预设，期间直达声保持连续不断音。离线房间渲染以连续8820帧输出幅度不超过$\pm1$ LSB 作为静音尾判据，并辅以最大尾长保护。
 
-\section{单声源与双声源合成}
-单声源模式使用
+连续运动采用预烘焙节点库加相邻输出混合实现。初始化阶段，ARM 依据当前所选 HRIR 库（无论是 MIT KEMAR 还是 KU100）生成水平72节点与两条固定三维轨迹各24节点，共计120组双耳512抽头 HRIR（三维节点在相邻仰角环与方位点之间进行双线性系数插值），通过 \src{RpeMotionBank} 下发并常驻 DSP 实例。稳态运行时 DSP 计算当前相位两侧相邻节点的双耳 FIR 并加权混合，分别正确衔接水平库$355^\circ/0^\circ$与三维库$345^\circ/0^\circ$接缝；发生跨轨迹库切换时，保留旧有效响应并与新响应执行50 ms 交叉淡化，实现平滑听感过渡。
+
+\section{ARM 实时音频引擎与 RPE 集成实现}
+\subsection{ALSA 非阻塞流水线与部分写入处理}
+ALSA 以帧为基本单位，通过周期（period）与环形缓冲协调驱动与应用节拍\citing{alsa_pcm}。引擎将采集与播放周期固定为1024帧，缓冲请求设为4096帧，并接受驱动实际协商的2048至16384帧容量；播放启动阈值设为2048帧，在积累两个周期后启动发声，兼顾启动时延与抗抖动能力。
+
+主循环采用非阻塞 I/O：采集前先查询可用帧数，按驱动实际返回帧数兼容短读；播放端为当前输出槽维护已写入偏移，遇部分写入或暂时不可用时保留剩余片段，待下一轮循环继续写入，确保音频帧既不重复也不丢失。
+
+\subsection{工作线程、RPE 调用与完整 PCM 能量汇总}
+工作线程独占 RPE 会话的全生命周期，负责初始化握手、\src{control} 配置下发与 \src{process} 音频块处理。所有跨核参数包与4096字节音频缓冲均严格遵守 EZSDK 共享内存与缓存刷新/失效规程。普通静态参数切换在下一处理块前执行；若本次切换或前序丢块/采集 xrun 要求重置滤波历史，引擎以256帧线性过渡段将上一输出末样本$y_{\mathrm{held}}$平滑衔接至新块输出$y_{\mathrm{new}}$：
 \begin{equation}
-x[n]=\operatorname{trunc}_0\!\left(\frac{L_{\mathrm{in}}[n]+R_{\mathrm{in}}[n]}{2}\right),
+y[i]=\frac{(256-i)y_{\mathrm{held}}+iy_{\mathrm{new}}[i]}{256},\qquad i=0,1,\ldots,255.
+\label{eq:transition}
 \end{equation}
-其中$\operatorname{trunc}_0$表示整数除法向零截断。求和先扩展位宽，避免16位加法溢出。双声源模式则令$x_A=L_{\mathrm{in}}$、$x_B=R_{\mathrm{in}}$，为两源分别保留方向系数与输入历史。
+距离平滑更新与运动暂停/恢复则遵循不清空滤波与房间历史的规则，保持连续声学状态。
 
-两源到同一耳的宽位卷积结果在量化前相加，分别赋予0.5权重：
-\begin{equation}
-y_e[n]=Q_{16}\bigl(S_{A,e}[n]+S_{B,e}[n]\bigr).
-\label{eq:dual-mix}
-\end{equation}
-若先对每个源饱和，再混合，两个较大但符号相反的分量会在合成前丢失信息。统一在末端舍入和饱和，能够保留抵消关系和混合余量。我们使用全幅同号和两路抵消等输入专门检查这一点。
+在控制台扩展中，工作线程在成功完成块处理并跳过启动淡入后，直接遍历完整的输出双声道 PCM16 样本，使用64位无符号整数分别累加左右耳平方和，达到至少11025帧（窗口上限12048帧，约250～273 ms）时发布一组摘要至控制状态；一旦发生配置变更或音频不连续，立即清空累加窗口并将 \src{level_frames} 置零。该设计不增加任何 DSP 计算、RPE 调用或音频缓冲拷贝，其少量 ARM 侧遍历开销计入块服务时间 \src{service_max_us} 而不混入 RPE 调用耗时 \src{process_total_us}。
 
-\section{相对距离与房间感}
-我们将房间渲染组织为直达声、早期反射和共享立体声混响三条支路。每个声源的 HRIR 输出先保留为未饱和浮点值，再进行距离滤波和增益处理；三条支路合成后统一量化。这个安排复用 Q15 FIR 内核，同时避免中间 PCM16 量化压缩后续动态范围。
+\subsection{协作停止、淡出与有界排空}
+收到正常停止指令后，主循环停止接收新块，工作线程处理已接受的音频。需要淡出时，工作线程先生成2205帧（50 ms）停止段，调用 \src{rpeDspClose} 关闭 RPE 会话并设置退出标志。主循环确认工作线程退出后写出停止段，再执行非阻塞 ALSA 排空。待设备状态、剩余延迟和可写容量满足结束条件，主机关闭声卡，外层脚本卸载固件。这样，计算结束和最后一个样本播放完毕可以分别确认。
 
-相对距离$d$取1.0至8.0。直达声增益使用$1/d$，湿声发送使用$1/\sqrt d$，使距离增大时直达声衰减更快，直达与混响比例随之变化。低通截止频率从18 kHz逐渐降至6 kHz，用于表现远处高频减弱。距离参数在2205帧、即50 ms内平滑，减少快速改参带来的突变。
+\section{Qt 控制台界面与低内存启动实现}
+\subsection{控制台交互、成对量程波形与增量绘制}
+音频引擎每16帧对输入 L/R 和输出 L/R 抽取一组四通道样本，一个1024帧块最多生成64组，附带会话编号、块序号、帧位置与连续性代次后经独立波形套接字发送；若观察端发送失败，仅递增波形丢弃计数而不影响音频主链路。
 
-早期反射采用每源六路延迟与交替左右偏置。后混响参考低通反馈梳状滤波和全通扩散结构\citing{smith_reverb}，本组为每耳配置四个反馈梳状滤波器与两个真正全通滤波器。两耳使用不同延迟，双源共用后混响，以控制状态规模。梳状滤波器按目标衰减时间设置反馈系数：
-\begin{equation}
-g_N=10^{-3N/(f_sT_{60})},
-\end{equation}
-其中$N$为延迟样本数，$T_{60}$为低频衰减目标。低通反馈还会改变整体频带的实际衰减特性，因此我们通过独立衰减实验检查预设。
+Qt 侧通过 \src{MainWindow::refreshHrirSets} 自动扫描业务目录下的有效 HRIR 库（排除 \src{original}），以“MIT KEMAR / Neumann KU100”友好名称填充下拉框；在任务启动前切换 HRIR 库时触发 \src{hrirSetChanged} 重新载入对应 \src{catalog.txt}、刷新方向选择器的合法仰角与方位吸附表，并将 \texttt{--hrir <名称>} 传递给离线和实时任务。在单/双声源空间定位模式下，声场图支持直接拖动 A/B 声源调整方位与距离；在运动模式下，声场区依据同一控制快照中的已确认参数与 \src{motion_phase} 渲染五种轨迹的俯视/正视/侧视投影。
+
+波形组件使用独立接收线程与有界队列承接数据，按3秒扫屏窗口、4 Hz 刷新率以不透明 min/max 逐列实线绘制四轨波形（\src{I/L}、\src{I/R}、\src{O/L}、\src{O/R}），严格区分静音绘线与缺包留白，并采用小画幅离屏缓存与脏区条带增量更新以降低绘制耗时。后期版本将早期共享自动纵轴升级为\textbf{输入/输出成对独立量程}：\src{I/L} 与 \src{I/R} 共用输入量程，\src{O/L} 与 \src{O/R} 共用输出量程，按128～32768 PCM 单位二倍分档并预留20\%峰值余量（扩档立即生效，连续满足缩档条件2秒后收缩一档），输出侧标示相对显示倍率 $\times N$ 而不改变真实 PCM 与右侧$\pm12$ dB 完整样本双耳电平差竖条；冻结观察同步锁定两组量程且不中断后台音频与统计。图\ref{fig:ui-waveform}中输出纵轴的满量程为输入的四分之一，右侧标示$\times4$。因此比较上下两组轨迹的电平时需先还原量程。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.96\textwidth]{05-dual-hall-b8.png}
+\caption{板端 VNC 控制台。双源大厅中选中声源 B，方位为右侧，距离为8.0}
+\label{fig:ui-waveform}
+\end{figure}
+
+同一空间轨迹投影到不同观察平面，会呈现不同的轮廓。图\ref{fig:projections}取自板端控制台的声场区域。斜圈的侧视图是一条斜线，正前方竖圈的俯视图是一条横线，均与图\ref{fig:trajectories}的几何关系相符。各图的采集时刻不同，圆点只表示该帧的位置。
+
+\begin{figure}[htbp]
+\centering
+\newcommand{\fieldview}[1]{\includegraphics[width=.294\textwidth,trim=87bp 378bp 597bp 57bp,clip]{#1}}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}cccc@{}}
+ & 俯视 & 正视 & 侧视\\
+\raisebox{.075\textwidth}{斜圈} & \fieldview{06-tilt-top.png} & \fieldview{07-tilt-front.png} & \fieldview{08-tilt-side.png}\\
+\raisebox{.075\textwidth}{竖圈} & \fieldview{09-vertical-top.png} & \fieldview{10-vertical-front.png} & \fieldview{11-vertical-side.png}\\
+\end{tabular}
+\caption{两种三维轨迹的板端投影。按观察方向截取控制台局部}
+\label{fig:projections}
+\end{figure}
+
+\subsection{任务管理、低内存启动与双显示模式}
+文件处理、实时处理与独立录音通过统一任务管理器调度，界面根据运行状态实施互斥锁控，避免多任务并发争抢声卡与 DSP。针对板端无 Swap 的低内存环境，Linux 外部音频进程启动封装为 \src{posix_spawn} 并显式设置 \src{POSIX_SPAWN_USEVFORK}，将命令路径与参数直接组织为 \src{argv}。操作人员先停止系统 Matrix GUI 以释放常驻内存，再用启动脚本 \src{run-qt5.sh} 选择 \texttt{--display hdmi}（板端 HDMI 直显）与 \texttt{--display vnc}（$1120\times724$ 远程 VNC 桥接）二选一。
+
+\section{关键工程问题与解决方法}
+我们按模块边界设计对照实验，逐段定位故障。表\ref{tab:debug-overview}列出五类问题的主要现象、定位依据和处理方法。
 
 \begin{table}[htbp]
 \centering\small
-\caption{房间预设的主要设计参数}
-\label{tab:room-presets}
-\begin{tabularx}{\textwidth}{p{19mm}Yp{28mm}p{23mm}}
+\caption{系统集成与迭代中的典型工程问题与解决落点}
+\label{tab:debug-overview}
+\begin{tabularx}{\textwidth}{p{28mm}YY}
 \toprule
-预设 & 早反射延迟 / ms & 早反射 / 后混响增益 & 低频$T_{60}$目标\\
+工程问题 & 关键定位观察 & 修正落点\\
 \midrule
-干声 & 关闭 & 0 / 0 & 无\\
-小房间 & 7、11、17、23、31、43 & 0.18 / 0.15 & 0.45 s\\
-大厅 & 19、29、41、53、71、89 & 0.25 / 0.30 & 1.50 s\\
+左右声道映射异常 & 同一$90^\circ$文件在 PC 与板端侧向相反；板端独立录音回放左右互换 & P2 同侧采集 + ARM 入口逐帧交换 + P4 交叉路由\\
+Qt 启动任务 OOM & 73424 kB 内存无 Swap；被杀子进程仍为 Qt 名且未到达引擎初始化 & \src{posix_spawn}/\src{USEVFORK} + 停 Matrix + 控波形缓存\\
+ALSA 缓冲与排空异常 & 协商缓冲与请求值不同；部分写入及短尾在旧插件下未播完即退 & 按实际帧数累计偏移 + 综合状态/delay 有界排空\\
+SDK 构建与部署脱节 & 构建目录已更新而板端仍跑旧二进制；模块标志误设导致未产出应用 & 隔离 sysroot/Bash 规则 + ELF/MPY2/哈希清单验收\\
+异构库兼容与 UI 裁切 & KU100 $15^\circ$网格不含$(40^\circ,45^\circ)$导致旧检失败；无按钮 QSpinBox 留白致\texttt{60 s}空白 & 解除固定方向硬编码 + 动态 \src{catalog.txt}；样式移除24 px 隐藏按钮占位\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-房间切换时，湿声先用50 ms淡出，清空旧湿声状态，再用50 ms淡入新预设，直达声保持连续。离线房间尾部以连续8820帧输出不超过$\pm1$ LSB为静音判据，并设置最大尾长。该模型用于相对远近和环境感表达，距离采用项目相对单位，反射采用参数化近似。
+\subsection{P2 采集与 P4 播放的左右映射校正}
+板端联调中曾发现：同一个$90^\circ$干声文件在 PC 上试听明显偏右，在板端播放却偏左；同时板端独立录音取回 PC 后左右内容互换。若草率在 DSP 或 HRIR 层整体交换声道，会将采集与播放两个不同边界的问题叠加掩盖。我们分别使用已知方向 WAV 单独排查播放链路、使用左右独立音源对比录音文件排查采集链路，确认两端物理通路均存在反向映射。因前期尝试 P2 混音器硬件交叉采集时触发录音 I/O 错误，最终方案确立为：\textbf{P2 保持同侧采集、在 ARM 采集成功读取后的唯一入口逐帧交换一次声道、P4 耳机混音器设为交叉输出（左耳来自 DACR1、右耳来自 DACL1，验证音量71）}。该校正统一覆盖录音、实时波形与双源 A/B，且由启动日志记录开关状态，经单侧输入、录音、直通与双源方向交换回归验证仅执行一次。
 
-\section{轨迹几何与连续运动渲染}
-我们采用右为$x$、前为$y$、上为$z$的坐标系。DSP 根据实际处理的音频帧推进相位，周期$T$对应相位增量$2\pi/(Tf_s)$。由轨迹位置计算方位、仰角和距离：
-\begin{equation}
-\alpha=\operatorname{atan2}(x,y),\quad
-\beta=\operatorname{atan2}\!\left(z,\sqrt{x^2+y^2}\right),\quad
-d=\sqrt{x^2+y^2+z^2}.
-\end{equation}
-采用音频帧而非 GUI 定时器推进时间，使同一输入按不同块长处理时仍具有相同的运动进度。
+\subsection{Qt 低内存启动与 OOM 故障修复}
+板端通过 Qt 启动音频任务时曾多次触发内核 \texttt{Out of memory} 与 \texttt{Killed process}。故障快照显示系统管理内存仅73424 kB、\src{SwapTotal=0}、空闲约1.1 MiB，且即便已停止系统 Matrix GUI 仍会出现该问题。对照父子进程名称、虚拟地址空间与引擎日志发现，被杀子进程名称仍保留为 Qt 前端、虚拟内存规模与父进程一致，且尚未进入引擎初始化或 RPE 加载，据此将排查重点移到 Linux 派生子进程时的内存需求。修改后使用 \src{posix_spawn} 配合 \src{POSIX_SPAWN_USEVFORK}，同时限制波形队列和活动缓存的大小。本轮 VNC 的六个会话均完成启停，监测情况见图\ref{fig:vnc-memory}。
 
-水平圆周可加入后向偏心：$x=R\sin\theta$、$y=R\cos\theta-E$。约束$R-E\geq1$且$R+E\leq8$，使轨迹位于有效距离范围。横穿与径向往返使用余弦变化，在端点平滑减速。固定三维轨迹分别采用
-\begin{align}
-\text{斜圈：}\quad &(x,y,z)=(2\sin\theta,\;2\cos40^\circ\cos\theta,\;2\sin40^\circ\cos\theta),\\
-\text{面前竖圈：}\quad &(x,y,z)=(2\sin\theta,\;3,\;2\cos\theta).
-\end{align}
-面前竖圈始终位于前方，距离恒为$\sqrt{13}$；斜圈距离恒为2。二者改变方向但不引入额外距离起伏，便于分离试听变量。
+\subsection{旧版 ALSA 缓冲协商与排空修正}
+实测中旧版 ALSA 驱动实际协商的 buffer 容量常与请求值不一致，且非阻塞读写频繁返回部分帧或暂时不可用；短音频任务结束时若直接关闭设备，缓冲区尾部往往被截断。我们改为显式记录驱动协商的 period、buffer 与启动阈值，对每次实际读写帧数进行累计并在部分写入后保持偏移；停止排空阶段不再盲目填充静音，而是先对未达启动阈值的短尾显式触发启动，再轮询设备状态、\src{delay} 与可写容量，确认残余延迟不大于零且整个缓冲可写后才停止设备，并附加进度与超时检查。修正后的30秒冒烟测试1290块全部零丢块零 xrun，随后顺利通过600秒持续基线测试。
 
-初始化时，ARM 为水平运动准备72个节点，并为两条三维轨迹各准备24个节点，共120组双耳 HRIR。三维节点在相邻仰角环和方位点之间进行系数插值。运行中，DSP 混合相邻节点的滤波输出，水平库衔接$355^\circ/0^\circ$方位接缝，三维库衔接$345^\circ/0^\circ$轨迹相位接缝。稳态计算两组双耳 FIR，跨轨迹库切换时增加旧实际响应，用50 ms交叉淡化衔接。
+\clearpage
+\subsection{SDK 构建一致性、双库适配与界面显示}
+早期构建出现过混用不同系统头文件、脚本解释差异和未生成主程序等问题。构建时隔离 RPE 副本，统一 sysroot 与 Bash 设置。发布前检查 ELF、链接映射和汇编，部署后在板端执行 \texttt{md5sum -c MD5SUMS}，确认目标目录与发布清单一致。
 
-暂停运动冻结当前位置并继续处理音频；继续时从冻结位置推进。重新开始回到轨迹起点，通过位置或滤波器过渡衔接，同时保存输入及房间历史。这样，轨迹操作与音频启停形成了不同且可理解的交互语义。
+图\ref{fig:dsp-layout}将发布版的链接映射与汇编清单按函数名对应。纵轴省略了公共前缀 \src{dsp_spatial_process_}。例如，运动处理函数的代码段长1792字节，含12条打包乘法指令。判断一次调用的代价还需考虑循环次数、分支和数据访问。
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=\textwidth]{motion-trajectories.pdf}
-\caption{圆周、偏心与两条固定三维轨迹的几何关系；坐标单位为项目相对尺度}
-\label{fig:trajectories}
+\includegraphics[width=.96\textwidth]{dsp-layout.pdf}
+\caption{同一发布版四个空间处理函数的链接代码段与静态指令数}
+\label{fig:dsp-layout}
 \end{figure}
 
+后期扩展还涉及两处兼容问题。一是引入 Neumann KU100（$15^\circ$仰角网格）时，发现既有加载器、生成器与测试夹具隐式假设库中必须存在 MIT KEMAR 的$(40^\circ,45^\circ)$与$(60^\circ,250^\circ)$方向；我们彻底移除了固定方向兼容模式（模式6/7）及硬编码方向依赖，转为完全由 \src{catalog.txt} 驱动的动态目录查找。二是2026年12月11日排查运动模式“周期”“朝向”数值框空白时，定位到无按钮 \src{QSpinBox} 仍继承了24 px 隐藏按钮占位，叠加内部编辑器边框后54 px 控件仅剩22 px 文字区，不足以容纳约27 px 宽的 \texttt{60 s}；通过为 \src{ParameterSlider} 包装数值框添加限定样式移除多余占位与重复边框，问题得以彻底解决。
+
 \section{本章小结}
-本组从成对 HRIR 与分块卷积出发，将输入历史、定点量化和 C674x 指令优化组织为统一内核，再在未饱和输出上扩展距离、房间和运动。各扩展围绕状态连续性设计，使方向变化、参数平滑与音频流保持一致，也为后续分块、边界和参考测试提供了明确目标。
+本章阐述了系统从工具链适配到模块落地的完整工程实现：完成了 MIT KEMAR 与 Neumann KU100 双 HRIR 导入及动态目录管理、DSP 有状态 Q15 FIR 与 \src{MPY2} 优化、ARM 非阻塞 ALSA 流水线与完整 PCM 能量汇总、合并式 Qt 控制台（成对量程波形、声场拖动与双显示模式）及低内存启动，并按模块边界解决了声道映射、OOM、ALSA 排空、构建一致性与异构库兼容等关键工程问题。

@@ -1,23 +1,39 @@
 \appendix
 \renewcommand{\thechapter}{附录\Alph{chapter}}
 \renewcommand{\thesection}{\Alph{chapter}.\arabic{section}}
+\renewcommand{\thetable}{\Alph{chapter}-\arabic{table}}
+\renewcommand{\thefigure}{\Alph{chapter}-\arabic{figure}}
 \chapter{运行入口与实验材料索引}
 \label{app:evidence}
 
 \section{主要软件入口}
-本组将系统运行入口统一到成套 release 目录。完整业务构建使用\src{tools/rpe/build_full.sh}，生成 ARM、DSP 和 Qt 配套产物；\src{tools/rpe/stage_release.py}与安装工具维护来源及文件清单。板端工作目录固定为\src{/home/root/ex04_syslink_dsp/release}。
+\subsection{构建与板端运行}
+本组将系统运行入口统一到成套 release 目录。完整业务构建使用 \src{tools/rpe/build_full.sh}，生成 ARM、DSP 和 Qt 配套产物；\src{tools/rpe/package_source.py}、\src{tools/rpe/stage_release.py} 与安装工具维护精简源码包及文件哈希清单。板端工作目录固定为 \src{/home/root/ex04_syslink_dsp/release}。
 
-板端依次执行文件校验、引擎参数检查和 GUI 启动：
+以下为板端操作入口。本次板端图形测试使用 VNC，显示启动前单独停止 Matrix GUI。
 \begin{Verbatim}[fontsize=\small,frame=single]
 cd /home/root/ex04_syslink_dsp/release
-sh checksums.sh check
+md5sum -c MD5SUMS
 ./app_host_rpe engine --check
+./run-rpe.sh hrir-sets
 /etc/init.d/matrix-gui-e stop
-./run-qt5.sh --display hdmi
+./run-qt5.sh --display vnc
 \end{Verbatim}
-界面提供文件、实时和录音任务。实时处理使用 P2 输入、P4 耳机输出，系统混音器恢复已验证状态；输入映射由 ARM 入口校正。文件试听使用 WAV 输入，数值检查使用对应算法的完整输出和独立参考。
+命令行任务可通过 \texttt{--hrir mit\_kemar} 或 \texttt{--hrir ku100}（以及环境变量 \src{EX04_HRIR_ROOT}、\src{EX04_HRIR_SET}）指定 HRIR 库，并可执行 \texttt{./run-rpe.sh directions --hrir ku100} 查看有效方向清单。界面提供文件、实时和录音任务；实时处理使用 P2 输入、P4 耳机输出，输入映射由 ARM 入口校正。
 
+\subsection{报告编译与图表来源}
+在模板目录执行 \texttt{python build\_report.py}，脚本使用 \src{pic/} 中的图表与截图编译 \src{main.tex}，无需读取实验数据。运动轨迹按第二章公式绘制，三视图取自原始截图的声场区域。截图与日志未同步，会话合计采用引擎最终记录。
+
+固定方向板端基线来自12月1日的测试，房间参考与低频外推结果来自12月3日的记录。前端历史测试见项目源码中的 \src{frontend_arm/VALIDATION.md}。
+
+\clearpage
 \section{关键接口与状态}
+\begingroup
+\small
+\setlength{\baselineskip}{13.5pt}
+\renewcommand{\arraystretch}{.93}
+\setlength{\LTpre}{0pt}
+\setlength{\LTpost}{4pt}
 \begin{longtable}{p{32mm}p{104mm}}
 \caption{关键配置及接口约定}\label{tab:interfaces}\\
 \toprule
@@ -28,40 +44,59 @@ sh checksums.sh check
 \endhead
 \bottomrule\endfoot
 音频格式 & 44100 Hz，双声道交织 PCM16 小端，常规块1024帧、4096字节。\\
-空间方向 & 前0$^\circ$、右90$^\circ$、后180$^\circ$、左270$^\circ$；静态方向命中710项有效目录。\\
-RPE 配置 & v5，\src{RpeSpatialConfig}为4204字节；检查 magic、版本、长度和校验和。\\
-运动节点 & 120组双耳512抽头 HRIR，\src{RpeMotionBank}为245780字节；初始化下发。\\
+双 HRIR 与方向 & 前0$^\circ$、右90$^\circ$、后180$^\circ$、左270$^\circ$；支持 \src{mit_kemar}（710对）与 \src{ku100}（578对，SADIE II D1），按会话由 \src{catalog.txt} 动态校验有效方向。\\
+算法模式编号 & 0 直通、1 交换、10/11 旧静态参考、12/13 统一单/双源空间定位（含距离与房间）、14 单源运动；旧模式2～9（含倍速3、旧固定方向6/7、旧 orbit 8）已退役。\\
+RPE 配置 & v5，\src{RpeSpatialConfig} 为4204字节；检查 magic、版本、长度和校验和；后续双库与控制台扩展保持 RPE v5 ABI 不变。\\
+运动节点 & 120组双耳512抽头 HRIR，\src{RpeMotionBank} 为245780字节；初始化按当前选定 HRIR 库生成并下发。\\
 控制与波形 & envelope v1；AF\_UNIX 独立数据报通道；会话、请求编号和块序号关联操作。\\
-配置确认 & \src{applied_sequence}标识首先采用配置的采集块；界面分别显示目标和已应用参数。\\
-连续性 & \src{epoch}随丢块或采集 xrun 变化；下一个接受块重置相关历史。\\
-停止 & 协作停止、已接受块排空、必要淡出、ALSA drain、RPE 关闭、固件停止。\\
+配置确认与统计 & \src{applied_sequence} 标识首先采用配置的采集块；控制台扩展新增 \src{processed_frames} 及完整输出 PCM 窗口（11025～12048帧）的 \src{level_energy_l/r}、\src{level_frames}。\\
+连续性 & \src{epoch} 随丢块或采集 xrun 变化；下一个接受块重置相关历史并清空能量累计窗口。\\
+停止 & 处理已接受块、生成必要的淡出段、关闭 RPE 会话、写出停止段、ALSA 排空、卸载固件。\\
 \end{longtable}
 
+
+\endgroup
+主机回归中的两项用例因测试目录缺少运动节点，在初始化时提前终止。板端缺失方向测试覆盖命令行预检，表\ref{tab:pending-host}中的路径仍需补齐数据后复测。
+
+\begingroup
+\small
+\setlength{\LTpre}{2pt}
+\begin{longtable}{p{12mm}>{\raggedright\arraybackslash}p{85mm}>{\raggedright\arraybackslash}p{35mm}}
+\caption{主机回归中提前终止的用例与待复测路径}\label{tab:pending-host}\\
+\toprule
+模块 & 用例名称 & 待复测路径\\
+\midrule
+引擎 & \src{test_rejected_hrir_busy_and_cancel} & 忙状态与取消请求\\
+RPE & \src{test_runtime_coefficients_and_reject_malformed_hrir} & 运行时系数加载与异常 HRIR 拒绝\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\clearpage
 \section{实验材料索引}
-以下路径以项目根目录为起点。数值表、时序统计和故障分析可以沿这些记录定位到原始数据与日志。
+实验材料单独归档，批次为 \src{20261224-ku100-v1}，未随报告分发。索引 \src{material-index.csv} 列出417份文件的相对路径、字节数、SHA256 和清单覆盖情况。表中编号对应子目录前缀，原始记录见 \src{raw/}，统计及试听补录见 \src{derived/}。
 
-\begin{description}[style=nextline,leftmargin=1em,labelindent=0pt]
-\item[E01：Q15 主项目回归]
-\src{docs/evidence/q15-main-2026-12-03/README.md}。记录单/双源、外部系数、完整方向库和量化检查。
-\item[E02：房间独立参考与衰减]
-\src{docs/evidence/room-2026-12-03/README.md}及\src{numerical-report.json}。记录参考误差、分块一致性及低频衰减。
-\item[E03：固定三维运动]
-\src{docs/evidence/motion3d-2026-12-04/README.md}。记录真实 HRIR、120节点、关键几何与状态转换。
-\item[E04：板端600秒与重复启停]
-\src{docs/evidence/rpe-pcm-flow-2026-12-01/}中的\src{stable01-analysis.json}、\src{cycles01-analysis.json}和\src{signals01-analysis.json}，配套保留回传原文及其哈希。
-\item[E05：控制与慢波形接收]
-同 E04 目录中的\src{control01-analysis.json}和\src{wave01-analysis.json}，记录切换、连续性、丢弃和 xrun。
-\item[E06：Qt 扫屏专项]
-\src{docs/evidence/task3-hdmi-2026-12-03/ui-sync8-local/}中的\src{performance.json}、\src{ui-tests.txt}和\src{verification.json}。
-\item[E07：左右映射]
-\src{docs/evidence/stereo-map-2026-12-03/README.md}，及\src{docs/new/}中的《P2\_P4左右映射校正》。
-\item[E08：低内存故障]
-\src{docs/evidence/qt-oom-2026-12-04/kernel-user-return.log}，及\src{docs/new/}中的《Qt低内存启动与OOM修复》。
-\item[E09：整机功能验收]
-\src{README.md}和\src{docs/new/}中的《最终演示架构与任务》，记录2026年12月5日当前源码的功能验收确认与完成内容。
-\end{description}
+\begingroup
+\small
+\setlength{\baselineskip}{16pt}
+\renewcommand{\arraystretch}{1.02}
+\begin{longtable}{>{\raggedright\arraybackslash}p{28mm}>{\raggedright\arraybackslash}p{50mm}>{\raggedright\arraybackslash}p{55mm}}
+\caption{本轮发布版的材料与图表定位}\label{tab:archive}\\
+\toprule
+目录与内容 & 关键文件 & 复核用途\\
+\midrule\endfirsthead
+\toprule 目录与内容 & 关键文件 & 复核用途\\\midrule\endhead
+\bottomrule\endfoot
+00～02 构建 & \src{source-check.json}、\src{verification.json}、\src{dsp-symbols.csv} & 源码、ELF、图\ref{fig:dsp-layout}的函数与指令\\
+03 板端预检 & \src{precheck.json}、\src{meminfo.txt} & 文件一致性、设备和库枚举\\
+04～05 静态 & 两组 \src{samples.csv}、\src{same-directions.csv} & 表\ref{tab:q15-results}，独立参考与同方向跨库差异\\
+06 房间 & \src{differences.csv}、\src{listening-files.csv} & 图\ref{fig:tail-detail}的残差，图\ref{fig:room-response}左图\\
+07 运动 & \src{energy-250ms.csv}、\src{cycles.csv} & 图\ref{fig:motion-energy}，周期差与能量窗\\
+08 采集 & \src{segments.csv}、\src{windows-20ms.csv} & 图\ref{fig:channels}，分段录音与声道电平\\
+09 播放 & \src{summary-with-listening.txt} & 采用完整会话1770，排除中断的1706\\
+10～11 控制 & \src{stages.csv}、\src{status.csv}、\src{switches.csv} & 图\ref{fig:control-phase}，定位、运动和改参确认\\
+12 实机界面 & \src{vnc-2721/} 内的会话表、内存表及试听记录 & 图\ref{fig:ui-waveform}、\ref{fig:projections}、\ref{fig:vnc-sessions}、\ref{fig:vnc-memory}和\ref{fig:drops}。原图见 \src{screenshots/}\\
+13 引擎长测 & \src{sessions.csv}、\src{status.csv}、\src{xrun-intervals.csv} & 图\ref{fig:timing}和\ref{fig:long-status}，以最终状态及定期快照交叉核对\\
+\end{longtable}
 
-\section{图表生成与复现}
-本报告的 HRIR 图从项目原始 WAV 读取，运动图由第三章轨迹公式生成，板端时间图从 E04 统计文件读取。图表脚本\src{build_figures.py}同时保存输入文件的 SHA256 和绘图所用数值。界面图选取 E06 的真实 WAV 桌面回放截图，图注标明实验场景。
-
-文档入口为\src{main.tex}，章节位于\src{chapter/}。修改后执行\src{python build_report.py}可重新生成图表和 PDF。算法和板端实验通过各自的测试入口复现，报告构建只读取既有数据。
+\endgroup

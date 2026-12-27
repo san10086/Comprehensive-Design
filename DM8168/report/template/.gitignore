@@ -42,3 +42,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 Desktop.ini
+.idea/
+.vscode/
+/data/
+/course-report-*.pdf
