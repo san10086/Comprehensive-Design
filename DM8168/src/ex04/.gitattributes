@@ -1,0 +1,22 @@
+# Linux build inputs and board scripts must survive Windows checkouts.
+.gitattributes text eol=lf
+.gitignore text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+[Mm]akefile text eol=lf
+*.mak text eol=lf
+*.bld text eol=lf
+*.cfg text eol=lf
+*.pro text eol=lf
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.inc text eol=lf
+assets/hrir/**/catalog.txt text eol=lf
+
+# Windows launchers
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Preserve sample bytes and avoid binary merges.
+*.wav binary

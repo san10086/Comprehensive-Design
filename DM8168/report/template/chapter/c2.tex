@@ -1,8 +1,8 @@
-\chapter{系统总体架构与关键技术选型}
-\label{chap:architecture}
+\chapter{系统方案设计}
+\label{chap:design}
 
-\section{分层架构与职责划分}
-我们将系统划分为图形交互、ARM 音频引擎、多核通信和 DSP 渲染四层。划分依据是设备归属、计算特征和状态所有权：Linux 侧管理文件、声卡和进程，DSP 侧持有滤波历史、混响延迟线和运动相位，Qt 侧表达操作目标并展示已确认状态。图\ref{fig:architecture}给出主要数据通路。
+\section{设计目标与总体架构}
+围绕第一章确定的约束，系统方案设计的核心目标是建立边界清晰、状态归属明确、支持分段验证且可长期稳定运行的异构空间音频链路。为此，我们将整机划分为\textbf{图形交互、ARM 实时音频引擎、RPE 多核通信和 C674x DSP 空间渲染}四层。分层依据是硬件设备归属、计算特征和状态所有权：Linux/ARM 侧负责文件、多 HRIR 动态目录、ALSA 声卡、进程管理、完整 PCM 能量汇总与控制服务，DSP 侧持有 FIR 输入历史、房间混响延迟线和运动轨迹相位，Qt 侧仅表达用户操作目标并展示后端已确认状态。系统主要数据、控制与观察通路如图\ref{fig:architecture}所示。
 
 \begin{figure}[htbp]
 \centering
@@ -10,7 +10,7 @@
 \node[block] (in) {WAV / P2\\音频输入};
 \node[block,right=of in] (arm) {ARM 引擎\\调度与音频 I/O};
 \node[block,right=of arm] (dsp) {C674x DSP\\FIR / 房间 / 运动};
-\node[block,below=of arm] (qt) {Qt 界面\\参数 / 波形 / 诊断};
+\node[block,below=of arm,text width=32mm] (qt) {Qt 控制台\\声场 / 波形 / 诊断};
 \node[block,below=of dsp] (out) {WAV / P4\\保存与播放};
 \draw[flow] (in)--(arm);
 \draw[flow] ([yshift=2mm]arm.east)--node[note,above]{RPE}([yshift=2mm]dsp.west);
@@ -19,70 +19,186 @@
 \draw[flow] ([xshift=-5mm]qt.north)--node[note,left]{控制}([xshift=-5mm]arm.south);
 \draw[flow,dashed] ([xshift=5mm]arm.south)--node[note,right]{状态 / 波形}([xshift=5mm]qt.north);
 \end{tikzpicture}
-\caption{系统分层与音频、控制和观察通路}
+\caption{系统分层架构与音频、控制和观察通路}
 \label{fig:architecture}
 \end{figure}
 
-文件模式中，ARM 读取有限长度的输入，送入 DSP 后写回 WAV，并根据算法输出尾音。实时模式中，主循环处理采集、播放、控制和波形发布，工作线程串行执行 RPE 调用。GUI 独立于音频引擎运行，界面绘制与音频计算具有各自的调度节拍。
+在工作模式上，文件模式由 ARM 读取有限长度 WAV 输入，经 DSP 渲染后写回目标 WAV 并按规则补齐尾音；实时模式由主循环异步推进采集、播放、控制与波形发布，工作线程串行执行 RPE 调用与完整 PCM 能量汇总；独立录音则直接采集 P2 输入并保存干声。这种边界划分允许先通过离线文件核对算法数值，再用命令行实时引擎检验声卡节拍与跨核通信，最后接入 Qt 控制台验证交互与显示开销。
 
-这种分层使每个模块都具有可单独检查的边界。先比较文件输出可以核对算法，再用命令行实时引擎检查声卡与调度，最后接入 Qt 检查控制及显示负载。出现整机故障时，我们能够沿这些边界缩小问题范围。
+在运行状态与资源所有权设计上，一次完整任务依次经历“预检查、固件启动、引擎初始化、持续处理、协作停止和固件卸载”六个阶段。引擎内部仅由单一工作线程访问 RPE，避免多线程并发修改同一 DSP 实例；正常停止时先停止采集新块，工作线程完成已接受块的处理并准备停止段，然后关闭 RPE 会话。主循环继续写出待播数据与停止段，完成声卡排空后，外层脚本卸载 DSP 固件。若固件停止失败，运行锁继续保留并在下次启动时报告占用，防止资源泄漏或状态错乱。
 
-\section{从 SysLink 对照到 RPE 业务链路}
-课程前期的 SysLink 实现帮助我们理解 ARM/DSP 启动、共享内存、消息交互和参数分发。随着文件处理、运行时 HRIR 和图形控制加入，系统需要统一的算法创建、配置、处理和关闭接口。RPE 是本项目用于跨核调用 DSP 算法的执行框架；我们在其中适配空间渲染器，将现有 SDK 的 codec 调用方式与项目参数结构连接起来。
+\section{空间音频算法设计}
+\subsection{双耳渲染模型与双 HRIR 动态目录}
+头相关脉冲响应（HRIR）表征声波从空间特定方向传播至双耳时引入的时间差（ITD）、幅度差（ILD）与频谱滤波特征。设目标方向为$d$，左右耳 HRIR 为$h_{d,L}[k]$与$h_{d,R}[k]$，长度$M=512$，单声源双耳渲染模型表示为
+\begin{equation}
+y_e[n]=\sum_{k=0}^{M-1}x[n-k]h_{d,e}[k],\qquad e\in\{L,R\}.
+\label{eq:binaural}
+\end{equation}
+图\ref{fig:hrir}上排按目录中的方位和仰角标出每个测量点。下排选取两库共有的正右方，按相同的时间轴与幅度范围绘制双耳脉冲。对于这个方向，两套测量中右耳的主要脉冲均先于左耳到达。KU100 的后半段为统一卷积长度所补的零值。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{hrir-pair.pdf}
+\caption{两库实际测量网格及右侧水平入射的双耳响应。橙圈标出取样方向}
+\label{fig:hrir}
+\end{figure}
+
+早期版本仅绑定课程提供的 MIT KEMAR 单一数据库。为提升听觉适应性并支持不同人工头模型的对比试听，团队自主调研了公开学术声学库，选定英国约克大学 Audio Lab 发布的 SADIE II 数据库 Subject D1（Neumann KU100 人工头，Apache 2.0 协议）作为第二套 HRIR 源\citing{sadie_ii}，与课程基础库 MIT KEMAR\citing{mit_kemar} 共存于同一运行时框架中。两套异构网格 HRIR 库的规格与统一对齐约定如表\ref{tab:hrir-sets}所示。
 
 \begin{table}[htbp]
 \centering\small
-\caption{两类多核入口在本项目中的作用}
+\caption{系统支持的双 HRIR 数据库规格与统一对齐方案}
+\label{tab:hrir-sets}
+\begin{tabularx}{\textwidth}{p{24mm}YY}
+\toprule
+比较维度 & 课程基础库：MIT KEMAR & 自主扩展库：Neumann KU100（SADIE II D1）\\
+\midrule
+数据来源 & MIT Media Laboratory 公开库\citing{mit_kemar} & 约克大学 SADIE II Subject D1（Apache 2.0）\citing{sadie_ii}\\
+方向规模与网格 & 710对（1420 WAV），10$^\circ$仰角步进$-40^\circ\sim+90^\circ$ & 578对（1156 WAV），15$^\circ$仰角步进全空间$-90^\circ\sim+90^\circ$\\
+水平与三维精度 & 水平环5$^\circ$方位步进，覆盖多仰角环 & $-45^\circ\sim+45^\circ$保持5$^\circ$方位步进，兼容72节点与3D插值\\
+格式与长度对齐 & 原生44.1 kHz、16-bit、单声道512点 & 原生44.1 kHz、16-bit、256点立体声拆分并零填充至512点（零重采样）\\
+方位旋向对齐 & 原生顺时针（前0$^\circ$、右90$^\circ$、左270$^\circ$） & SADIE II 逆时针按 $\mathrm{az}_{\mathrm{ex04}}=(360-\mathrm{az}_{\mathrm{sadie}})\bmod 360$ 镜像转换\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+系统方位角取前方$0^\circ$、右侧$90^\circ$、后方$180^\circ$、左侧$270^\circ$，方向码定义为
+\begin{equation}
+c=360(\mathrm{elevation}+90)+\mathrm{azimuth}.
+\label{eq:dir-code}
+\end{equation}
+由于两套库的仰角层与方位步进并不一致，我们取消了必含固定方向的硬编码前提，改为按库生成独立的 \src{catalog.txt} 运行时目录清单：静态方向选择必须精确命中当前所选 HRIR 库的有效目录，界面拖动或滑块操作则按环形角差吸附至当前仰角层的有效离散方向（正上方$90^\circ$与正下方$-90^\circ$仅允许$0^\circ$方位），底层 CLI 与协议接口严格拒绝无效方向，不在静态模式下做静默插值。
+
+\subsection{单声源下混与双声源合成模型}
+单声源模式将交织输入的左右声道按向零截断规则下混为单路源信号：
+\begin{equation}
+x[n]=\operatorname{trunc}_0\!\left(\frac{L_{\mathrm{in}}[n]+R_{\mathrm{in}}[n]}{2}\right),
+\label{eq:mono-downmix}
+\end{equation}
+求和前先扩展位宽，防止16位加法溢出。双声源模式令$x_A=L_{\mathrm{in}}$、$x_B=R_{\mathrm{in}}$，为声源 A、B 独立维护方向系数与滤波历史。为避免两路强信号各自提前饱和而破坏反相抵消关系或压缩动态余量，两源到同一耳的宽位卷积结果$S_{A,e}[n]$与$S_{B,e}[n]$在量化前合并并各取0.5权重：
+\begin{equation}
+y_e[n]=Q_{16}\bigl(S_{A,e}[n]+S_{B,e}[n]\bigr).
+\label{eq:dual-mix}
+\end{equation}
+该末端统一量化规则在离线整数参考与 DSP 生产实现中严格一致。
+
+\subsection{统一空间定位：相对距离与参数化房间模型}
+在最终交互与业务模型中，我们将单/双声源静态定位与相对距离、房间感合并为统一的“单/双声源空间定位”入口（对应 RPE 模式12与13，默认小房间、距离1.0；旧静态模式10/11仅保留作命令行参考路径，早期倍速模式3及旧固定方向/旧轨迹模式2、4～9正式退役且不复用）。
+
+房间模块采用“直达声、早期反射、共享立体声后混响”三条支路结构。各声源的 HRIR 卷积结果先以未饱和浮点值形式输出，再进入距离滤波与三支路合成，最后统一量化为 PCM16，既复用 Q15 FIR 核心又避免中间量化截断动态范围。相对距离参数$d\in[1.0,8.0]$（项目相对单位）：直达声增益按$1/d$衰减，湿声发送按$1/\sqrt{d}$衰减，使距离拉远时直达混响比自然下降；同时引入一阶低通滤波，截止频率随距离在18 kHz至6 kHz之间连续降低，模拟空气吸收导致的高频衰减。早期反射为每声源配置6路延迟并交替偏置左右耳；后混响借鉴 Freeverb 低通反馈梳状滤波与全通扩散思想\citing{smith_reverb}，每耳配置4个反馈梳状滤波器与2个全通滤波器，两耳延迟略有错开并由双源共享以控制状态体积。梳状滤波器反馈系数按目标低频衰减时间$T_{60}$设计：
+\begin{equation}
+g_N=10^{-3N/(f_sT_{60})},
+\label{eq:comb-gain}
+\end{equation}
+其中$N$为延迟样本数。干声、小房间与大厅三档预设的主要设计参数列于表\ref{tab:room-presets}。
+
+\begin{table}[htbp]
+\centering\small
+\caption{房间预设的主要设计参数}
+\label{tab:room-presets}
+\begin{tabularx}{\textwidth}{p{19mm}Yp{28mm}p{23mm}}
+\toprule
+预设 & 早反射延迟 / ms & 早反射 / 后混响增益 & 低频$T_{60}$目标\\
+\midrule
+干声 & 关闭 & 0 / 0 & 无\\
+小房间 & 7、11、17、23、31、43 & 0.18 / 0.15 & 0.45 s\\
+大厅 & 19、29、41、53、71、89 & 0.25 / 0.30 & 1.50 s\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{声源运动轨迹几何设计}
+单声源运动（RPE 模式14）采用右为$x$、前为$y$、上为$z$的三维右手坐标系。轨迹推进不依赖 GUI 定时器，而由 DSP 按实际处理的音频帧数递增相位（周期$T\in[4,60]\ \mathrm{s}$对应单帧相位增量$2\pi/(Tf_s)$），从而保证同一音频按任意块长处理时运动进度完全一致。任意时刻位置$(x,y,z)$映射为方位角$\alpha$、仰角$\beta$与相对距离$d$：
+\begin{equation}
+\alpha=\operatorname{atan2}(x,y),\quad
+\beta=\operatorname{atan2}\!\left(z,\sqrt{x^2+y^2}\right),\quad
+d=\sqrt{x^2+y^2+z^2}.
+\label{eq:spherical}
+\end{equation}
+
+平面运动支持水平圆周与后向偏心圆（$x=R\sin\theta$，$y=R\cos\theta-E$，约束$R-E\ge1$且$R+E\le8$），以及采用余弦变速规律、在端点平滑减速的横穿（端点与偏移平方和不超过$8^2$）与径向往返轨迹。固定三维轨迹设计为两条恒定距离路径，以便在试听验证时将方位/仰角变化与距离起伏分离：
+\begin{align}
+\text{40}^\circ\text{斜圈：}\quad &(x,y,z)=(2\sin\theta,\;2\cos40^\circ\cos\theta,\;2\sin40^\circ\cos\theta),\\
+\text{面前竖圈：}\quad &(x,y,z)=(2\sin\theta,\;3,\;2\cos\theta).
+\label{eq:3d-trajectories}
+\end{align}
+其中斜圈距离恒为2，面前竖圈始终位于听者前方且距离恒为$\sqrt{13}$。图\ref{fig:trajectories}展示了水平轨迹及两条三维轨迹在不同观察平面上的投影。方案明确区分轨迹控制与音频启停语义：暂停仅冻结相位并继续渲染当前位置，恢复则续接相位，重新开始回到起点并保留输入与房间历史。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{motion-trajectories.pdf}
+\caption{圆周与偏心轨迹俯视图、斜圈与竖圈的正视和侧视投影。灰点为听者}
+\label{fig:trajectories}
+\end{figure}
+
+\section{实时音频引擎与 RPE 跨核通信设计}
+\subsection{多核框架选型：从 SysLink 对照到 RPE 业务链路}
+课程前期的 SysLink 例程帮助我们掌握了 ARM/DSP 固件加载、共享内存和消息传递机制。随着离线文件、多 HRIR 运行时动态加载、房间与三维运动及 Qt 控制台交互加入，上层需要一套标准化的算法实例创建、参数下发、块处理和销毁接口。RPE 是 TI EZSDK 中面向跨核 codec 执行的框架，我们最终将完整业务链路统一至 RPE，同时保留 SysLink 入口作为基础对照（表\ref{tab:framework}）。
+
+\begin{table}[htbp]
+\centering\small
+\caption{SysLink 对照路径与 RPE 业务路径在本项目中的定位}
 \label{tab:framework}
 \begin{tabularx}{\textwidth}{p{25mm}YY}
 \toprule
 比较维度 & SysLink 对照路径 & RPE 业务路径\\
 \midrule
 组织方式 & 显式组织服务、消息与算法包装 & 通过 control / process 接口管理渲染实例\\
-系数来源 & 生成并嵌入的方向系数 & ARM 运行时读取、校验和下发 HRIR\\
-主要用途 & 学习多核机制、保留基础对照 & 文件、实时、房间、运动与 Qt 联合运行\\
+系数来源 & 编译期生成的默认库静态系数 & ARM 按所选 HRIR 库运行时读取、校验并动态下发\\
+主要用途 & 学习多核机制、保留基础对照 & 文件、实时、双库、房间、运动与 Qt 联合运行\\
 工程重点 & 消息与共享区交互的直接可见性 & SDK 注册、缓冲、握手和配置生命周期\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-选择 RPE 的主要依据是与课程后期任务和 SDK 算法接口保持一致，并使上层业务可以围绕稳定的会话操作组织。我们保留 SysLink 入口用于对照，同时将完整业务构建、部署和验收统一到 RPE 路径。该选择针对本项目的集成方式，具体性能由相应实现及实验配置决定。
+\subsection{异步流水线与四槽有界队列设计}
+为防止同步跨核调用阻塞 ALSA 声卡读写与控制消息处理，实时引擎采用“\textbf{非阻塞主循环 + 独占 RPE 工作线程}”架构。主循环负责 P2 非阻塞采集、P4 播放推进、AF\_UNIX 控制响应与波形抽样发布；工作线程独占 RPE 初始化、配置、\src{process}、重置、关闭以及完整输出 PCM 能量统计。两类上下文通过4个固定音频槽交换数据，每个块沿“等待处理→正在处理→等待播放”状态机单向流转（图\ref{fig:engine-queue}）。
 
-RPE 适配还需要识别正在运行的 DSP 镜像。我们在握手中校验版本、确认标记和缓冲尺寸，使 ARM 能够区分项目渲染器与 SDK 原始 COPY 组件。配置和运动节点包均具有长度与校验和检查，避免应用和固件在接口不匹配时继续处理音频。
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm]
+\node[block,text width=26mm] (capture) {ALSA 采集\\非阻塞读取};
+\node[block,text width=26mm,right=of capture] (slots) {四个固定槽\\输入 / 输出状态};
+\node[block,text width=26mm,right=of slots] (play) {ALSA 播放\\部分写入与排空};
+\node[block,text width=34mm,below=of slots] (worker) {工作线程\\RPE 配置与 process};
+\draw[flow] (capture)--(slots);
+\draw[flow] (slots)--(play);
+\draw[flow] ([xshift=-5mm]slots.south)--([xshift=-5mm]worker.north);
+\draw[flow] ([xshift=5mm]worker.north)--([xshift=5mm]slots.south);
+\end{tikzpicture}
+\caption{实时引擎主循环与 DSP 工作线程共享四槽有界队列}
+\label{fig:engine-queue}
+\end{figure}
 
-\section{卷积方案的比较与演进}
-我们先建立直接卷积参考，再尝试2048点浮点 FFT 重叠相加，最终将 C674x Q15 时域 FIR 集成为主项目路径。FFT 长度来自线性卷积长度约束：1024帧输入与512抽头响应产生1535点卷积结果，采用2048点变换能够避免循环卷积混叠。频域方案需要输入变换、每耳频域相乘、逆变换及重叠区维护。
+相比无界队列，四槽上界直接约束了内存占用与最大积压时延：当槽满时丢弃新采集块，保留已接受块的严格播放顺序，同时递增丢块计数与连续性代次（\src{epoch}）。一旦发生采集 xrun 或丢块，下一个被接受的音频块将重置相关滤波历史并执行平滑衔接，避免脏历史造成爆音。
 
-Q15 时域方案的工作量随抽头数和声源数线性增长，结构直接，且与 PCM16 HRIR 的整数表示衔接自然。C674x 的打包16位乘法和多条独立累加链能够利用目标处理器的指令能力\citing{ti_c6000}。本项目固定512抽头，并保留独立整数参考，因而选择 Q15 有助于统一量化规则、减少频谱准备状态，并核对每个输出样本。
+\subsection{RPE 协议、共享数据与会话校验设计}
+ARM 与 DSP 共用的数据结构集中定义于共享头文件，采用 RPE 协议 v5。控制通道（\src{control}）用于启动握手、算法能力查询、4204字节完整空间配置（\src{RpeSpatialConfig}，含模式、方向、距离、房间、运动参数及最多两源左右耳系数）与245780字节120节点运动包（\src{RpeMotionBank}）的下发；处理通道（\src{process}）专用于每块4096字节的连续 PCM 音频处理，并通过已有结果字段回传房间过渡与削波计数。双 HRIR 选库与 ARM 控制台统计功能沿用 RPE v5 和原有的 DSP ABI。
 
-\begin{table}[htbp]
-\centering\small
-\caption{卷积候选方案的主要取舍}
-\label{tab:convolution-choice}
-\begin{tabularx}{\textwidth}{p{26mm}YY}
-\toprule
-维度 & 浮点 FFT 重叠相加 & Q15 时域 FIR\\
-\midrule
-核心计算 & 块变换、复数乘法和逆变换 & 每源每耳512点乘加\\
-持续状态 & 频谱、变换缓冲及重叠尾部 & 输入历史及反序系数\\
-系数切换 & 准备对应方向的频谱 & 准备对应方向的定点系数\\
-数值检查 & 浮点误差与输出量化共同影响 & 可按整数舍入规则逐样本比较\\
-目标优化 & 依赖 FFT 内核、布局及变换复用 & 使用 MPY2、对齐与独立累加链\\
-\bottomrule
-\end{tabularx}
-\end{table}
+在安全性与一致性上，结构尺寸由编译期静态断言锁定，运行时对 magic、协议版本、载荷长度及校验和逐项校验。会话建立后首先握手读取 DSP 算法能力与缓冲尺寸，确认运行镜像为本项目空间渲染器而非 SDK 原始 COPY 组件，避免固件错配时静默输出错误数据。
 
-我们将运算量分析、独立内核基准和整机计时分别使用。运算量帮助排除明显不合适的实现，内核基准考察指令与数据布局，整机日志衡量通信、配置和音频调度共同形成的服务开销。这种比较方法使算法选择能够同时考虑数值、资源与集成成本。
+\section{Qt 图形界面与进程交互设计}
+\subsection{独立进程与双通道 IPC 设计}
+图形界面作为独立进程运行，通过两条独立的本机 \src{AF_UNIX} 数据报套接字与 ARM 音频引擎通信：一条专用于低频、需应答关联的控制通道，另一条专用于高频、允许丢弃陈旧帧的波形观察通道。前期借助课程 System V IPC 示例验证了进程间握手与生命周期管理，实时业务改用双 \src{AF_UNIX} 通道后，控制报文和波形包分别排队。界面重绘较慢时，观察通道可丢弃过期波形包，控制请求仍通过独立套接字收发。
 
-\section{进程组织与通信方式}
-Qt 和音频引擎采用独立进程，控制与波形使用两个 AF\_UNIX 数据报通道，即本机进程间套接字。控制消息较少但需要响应关联，波形持续产生且允许丢弃过时显示数据。将二者分开后，界面绘制落后时可以丢弃波形数据，控制状态仍能及时接收，音频引擎也无需等待显示端。
+\subsection{控制协议、按块确认与完整 PCM 能量统计}
+控制报文采用 envelope v1 封装，携带协议版本、会话标识、请求序号与命令字，后端以 JSON 返回同序号响应。界面设计上严格区分“\textbf{目标参数}”与“\textbf{已应用参数}”：用户拖动声场或滑块时立即更新目标值，实时模式下按100 ms 合并提交，后端仅保留最新一个待生效配置；待 DSP 接受新配置后，响应返回首先采用该配置的采集块序号（\src{applied_sequence}），运动位置也直接取同一控制快照中的已确认配置与 \src{motion_phase}，而非按 GUI 墙钟估算。
 
-课程中的 System V IPC 示例用于验证 Qt 与外部进程交互，并积累握手和生命周期管理经验。完整实时业务使用独立套接字，在会话标识、请求编号和订阅关系中表达更具体的控制需求。本组依据控制和波形的业务语义组织独立通道。
+为在界面上提供准确的双耳电平差与真实处理预算，控制状态在保持 RPE v5 不变的前提下扩展了 \src{processed_frames}（实际成功处理帧数，含短块）以及 \src{level_energy_l}、\src{level_energy_r}、\src{level_frames} 字段。ARM 工作线程对完整输出 PCM 窗口（11025～12048帧，约250～273 ms）内的左右声道分别计算64位平方和。波形显示则每16帧抽取一帧。Qt 约每500 ms 轮询一次状态，计算双耳 RMS 电平差
+\begin{equation}
+\Delta L_{\mathrm{RMS}}=10\log_{10}\!\left(\frac{\sum L^2}{\sum R^2}\right)
+\label{eq:binaural-rms}
+\end{equation}
+及实际帧处理预算占用 $\Delta t_{\mathrm{process}}/(\Delta N_{\mathrm{frames}}/f_s)$。当旧后端缺失新字段或处于停止/双侧静音状态时，界面明确显示不可用（“—”），避免以零值误导判断。
 
-\section{运行状态与资源所有权}
-一次运行经历预检查、固件启动、引擎初始化、持续处理、协作停止和固件卸载。GUI 的任务管理器负责串联这些阶段；引擎内部只有工作线程调用 RPE，避免多个上下文并发更新同一 DSP 实例。参数确认返回到 GUI 后，界面更新已应用配置。
+\subsection{合并控制台布局与实时性解耦原则}
+早期版本的界面将波形、参数与诊断拆为三个独立页面；在后期交互优化中，我们将其收敛为“\textbf{控制台 / 诊断}”两页式结构，默认窗口与 VNC 调试尺寸为$1120\times724$（最小$960\times664$），同时兼容板端 HDMI 与远程 VNC 显示：
+\begin{enumerate}
+\item \textbf{控制台页}：上方并排布置交互式声场图与参数面板（含 HRIR 库下拉选择、单/双声源 A/B 切换与声场拖动、五种运动轨迹的俯视/正视/侧视三视图投影），下方铺设全宽四轨波形（\src{I/L}、\src{I/R}、\src{O/L}、\src{O/R}）及右侧$\pm12$ dB 双耳电平差竖条，底部合为一行展示预算占用、异常计数、运行状态与启停/冻结按钮；
+\item \textbf{诊断页}：集中提供波形缩放与全览、WAV 前后对比试听、详细链路日志以及历史离线验证 JSON 报告查看器（明确标注为历史离线结果，不在板端实时运行参考算法）。
+\end{enumerate}
 
-停止过程与启动过程同样需要明确顺序。正常停止时，系统先停止接受新音频，完成已接受块的处理与写入，再排空声卡并关闭 RPE；运行包装层随后停止 DSP。若固件停止失败，运行锁继续保留，下一次启动会报告占用状态。资源所有权和关闭顺序由此成为系统接口的一部分。
+Qt 通过独立接收线程和有界缓存获取波形，输入、输出各用一组显示量程。刷新时只重绘发生变化的区域。音频引擎按声卡节拍推进采集、渲染和播放，无需等待界面完成重绘。
 
 \section{本章小结}
-本组通过职责分层、RPE 业务接口和独立观察通路，建立了可分段开发与定位的系统结构。卷积方案根据固定规模、目标指令和数值规则进行取舍，进程及协议设计则服务于持续音频与交互控制的协调。这些决策为后续算法扩展和整机验证提供了共同基础。
+本章从四层总体架构出发，完成了双 HRIR 动态目录与统一坐标系对齐、双耳 FIR 与双源合成、统一空间定位（距离/房间）及平面/三维运动轨迹的数学模型设计，明确了 RPE 业务链路、四槽有界队列、v5 共享协议、完整 PCM 能量统计扩展以及合并式 Qt 控制台的解耦设计原则。

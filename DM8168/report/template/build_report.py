@@ -1,9 +1,8 @@
-"""Build figures and the course report. Run from any working directory."""
+"""Compile the course report using the supplied figures. Run from any working directory."""
 from pathlib import Path
 import os
 import shutil
 import subprocess
-import sys
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
@@ -11,9 +10,8 @@ BUILD = HERE / "build"
 
 def main():
     BUILD.mkdir(exist_ok=True)
-    subprocess.run([sys.executable, str(HERE / "build_figures.py")], check=True, cwd=HERE)
     env = os.environ.copy()
-    env["TECTONIC_CACHE_DIR"] = str(BUILD / "tectonic-cache")
+    env.setdefault("TECTONIC_CACHE_DIR", str(BUILD / "tectonic-cache"))
     if shutil.which("tectonic"):
         command = ["tectonic", "--keep-logs", "--keep-intermediates", "--outdir", str(BUILD), "main.tex"]
         subprocess.run(command, check=True, cwd=HERE, env=env)

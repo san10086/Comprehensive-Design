@@ -1,7 +1,20 @@
-% 课程报告元信息与公共排版。
+% 综合项目报告元信息与公共排版配置。
 \newcommand{\reporttitle}{基于 DM8168 ARM/DSP 异构平台的\\实时空间音频系统设计、实现与验证}
+\newcommand{\reporttitleone}{基于 DM8168 ARM/DSP 异构平台的}
+\newcommand{\reporttitletwo}{实时空间音频系统设计、实现与验证}
+\newcommand{\reportsubtitle}{综合项目报告}
+\newcommand{\reportentitle}{COMPREHENSIVE PROJECT REPORT}
 \newcommand{\reportgroup}{第63组}
 \newcommand{\reportdate}{2026年12月}
+
+% 封面小组信息（提交前填写以下字段；当前按要求留空）
+\newcommand{\covergroup}{\reportgroup}
+\newcommand{\covermembersone}{}
+\newcommand{\covermemberstwo}{}
+\newcommand{\covermajor}{}
+\newcommand{\coveradvisor}{}
+\newcommand{\coverschool}{}
+
 \usepackage{tabularx}
 \usepackage{longtable}
 \usepackage{tikz}
@@ -12,12 +25,12 @@
 \newcommand{\src}[1]{\nolinkurl{#1}}
 \newcommand{\reportheader}{%
   \fancyhf{}%
-  \fancyhead[CE]{\small 第63组\quad 实时空间音频系统课程报告}%
-  \fancyhead[CO]{\small\nouppercase{\leftmark}}%
-  \fancyfoot[C]{\small\thepage}%
+  \fancyhead[CE]{\fontsize{10.5pt}{12.6pt}\selectfont 电子科技大学综合项目报告}%
+  \fancyhead[CO]{\fontsize{10.5pt}{12.6pt}\selectfont\nouppercase{\leftmark}}%
+  \fancyfoot[CE,CO]{\fontsize{9pt}{10.8pt}\selectfont\thepage}%
   \pagestyle{fancy}%
 }
-% 课程报告连续分页，使用章节真实名称与课程页眉。
+% 课程报告连续分页，使用章节真实名称与综合项目报告页眉。
 \let\cleardoublepage\clearpage
 \noforceblankpage
 \IfFontExistsTF{SimSun}{\setCJKmonofont{SimSun}}{}
@@ -33,4 +46,13 @@
 \setcounter{secnumdepth}{2}
 \setlength{\emergencystretch}{2em}
 \hypersetup{pdftitle={基于DM8168 ARM/DSP异构平台的实时空间音频系统设计、实现与验证},
-  pdfauthor={第63组},pdfsubject={课程工作报告},bookmarksdepth=2}
+  pdfauthor={第63组},pdfsubject={电子科技大学综合项目报告},bookmarksdepth=2}
+
+% Align compact statistical graphics with the university report text block.
+\setlength{\textfloatsep}{13pt plus 3pt minus 3pt}
+\setlength{\intextsep}{12pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{.90}
+\renewcommand{\bottomfraction}{.80}
+\renewcommand{\textfraction}{.08}
+\renewcommand{\floatpagefraction}{.72}
+\raggedbottom
